@@ -368,13 +368,13 @@ class MainActivity : Activity() {
         val gRow1 = LinearLayout(this).apply {
             setPadding(dp(16), 0, dp(16), dp(8))
             addView(c1, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
             addView(c2, LinearLayout.LayoutParams(0, -2, 1f))
         }
         val gRow2 = LinearLayout(this).apply {
             setPadding(dp(16), 0, dp(16), dp(10))
             addView(c3, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
             addView(c4, LinearLayout.LayoutParams(0, -2, 1f))
         }
         root.addView(gRow1)
