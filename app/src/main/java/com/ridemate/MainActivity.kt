@@ -296,19 +296,19 @@ class MainActivity : Activity() {
         }
         root.addView(bannerWrap)
 
-        // 3. Map Card (rounded border frame)
+        // 3. Map Card (rounded border frame) — airy, dominates upper screen
         val mapCard = FrameLayout(this).apply {
-            background = rounded(cCard, 18, cBorder, 1)
+            background = rounded(cCard, 20, cBorder, 1)
             clipToOutline = true
             setPadding(dp(1), dp(1), dp(1), dp(1))
         }
         mapView = MapView(this)
         mapCard.addView(mapView, FrameLayout.LayoutParams(-1, -1))
         val mapWrap = LinearLayout(this).apply {
-            setPadding(dp(16), 0, dp(16), dp(10))
+            setPadding(dp(12), 0, dp(12), dp(8))
             addView(mapCard, LinearLayout.LayoutParams(-1, -1))
         }
-        root.addView(mapWrap, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(mapWrap, LinearLayout.LayoutParams(-1, 0, 1.45f))
 
         // 4. Viewer Mode Info Strip (Fuel / Rest / Alerts)
         viewerStrip = TextView(this).apply {
@@ -448,6 +448,11 @@ class MainActivity : Activity() {
         dockItem("☰", "History") { showHistory() }
         root.addView(dock)
 
+        // Raise MapLibre offline tile limit so large 500 sq km regions download cleanly
+        try {
+            OfflineManager.getInstance(applicationContext).setOfflineMapboxTileCountLimit(100_000L)
+        } catch (_: Exception) {
+        }
         setContentView(root)
         mapView.onCreate(b)
         mapView.getMapAsync { m ->
@@ -880,25 +885,52 @@ class MainActivity : Activity() {
             toast("Wait for the map to finish loading first")
             return
         }
-        val zoom = m.cameraPosition.zoom
-        if (zoom < 10.0) {
-            toast("Zoom in to your city or route first (zoom ≥ 10)")
-            return
-        }
-        val bounds = try {
-            m.projection.visibleRegion.latLngBounds
-        } catch (_: Exception) {
-            null
-        }
-        if (bounds == null || bounds.latitudeNorth <= bounds.latitudeSouth || bounds.longitudeEast <= bounds.longitudeWest) {
-            toast("Could not read map area — try moving the map slightly")
-            return
-        }
-        val minZoom = zoom.coerceIn(10.0, 14.0)
-        val maxZoom = 14.0
+        val options = arrayOf(
+            "Save ~500 sq km around center (zoom 9–13)",
+            "Save current visible area (zoom 10–14)"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Save Offline Map")
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    val center = m.cameraPosition.target ?: return@setItems
+                    // ~22.4 km x 22.4 km = ~500 sq km
+                    val halfLat = 0.101
+                    val cosLat = Math.cos(Math.toRadians(center.latitude)).coerceAtLeast(0.2)
+                    val halfLng = 0.101 / cosLat
+                    val bounds = org.maplibre.android.geometry.LatLngBounds.Builder()
+                        .include(LatLng(center.latitude + halfLat, center.longitude + halfLng))
+                        .include(LatLng(center.latitude - halfLat, center.longitude - halfLng))
+                        .build()
+                    startOfflineDownload(bounds, 9.0, 13.0)
+                } else {
+                    val zoom = m.cameraPosition.zoom
+                    if (zoom < 8.0) {
+                        toast("Zoom in to your city or route first (zoom ≥ 8)")
+                        return@setItems
+                    }
+                    val bounds = try { m.projection.visibleRegion.latLngBounds } catch (_: Exception) { null }
+                    if (bounds == null || bounds.latitudeNorth <= bounds.latitudeSouth || bounds.longitudeEast <= bounds.longitudeWest) {
+                        toast("Could not read map area — try moving the map slightly")
+                        return@setItems
+                    }
+                    startOfflineDownload(bounds, zoom.coerceIn(8.0, 14.0), 14.0)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startOfflineDownload(
+        bounds: org.maplibre.android.geometry.LatLngBounds,
+        minZoom: Double,
+        maxZoom: Double
+    ) {
         val pixelRatio = resources.displayMetrics.density.coerceAtLeast(1f)
         setStatus("Preparing offline map download...")
         try {
+            val offlineMgr = OfflineManager.getInstance(applicationContext)
+            offlineMgr.setOfflineMapboxTileCountLimit(100_000L)
             val region = OfflineTilePyramidRegionDefinition(
                 styleUrl,
                 bounds,
@@ -906,7 +938,7 @@ class MainActivity : Activity() {
                 maxZoom,
                 pixelRatio
             )
-            OfflineManager.getInstance(applicationContext).createOfflineRegion(
+            offlineMgr.createOfflineRegion(
                 region,
                 ByteArray(0),
                 object : OfflineManager.CreateOfflineRegionCallback {
@@ -935,8 +967,8 @@ class MainActivity : Activity() {
 
                             override fun mapboxTileCountLimitExceeded(limit: Long) {
                                 activeDownload = null
-                                setStatus("Area too big — zoom in more")
-                                ui.post { toast("Area too big, zoom in") }
+                                setStatus("Area too big — try 500 sq km or zoom in")
+                                ui.post { toast("Area too big (limit: $limit tiles)") }
                             }
                         })
                         try {
