@@ -761,7 +761,8 @@ class MainActivity : Activity() {
     }
 
     private fun manageMaps() {
-        OfflineManager.getInstance(this).listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
+        try {
+            OfflineManager.getInstance(applicationContext).listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
             override fun onList(offlineRegions: Array<OfflineRegion>?) {
                 val list = offlineRegions ?: emptyArray()
                 if (list.isEmpty()) {
@@ -795,6 +796,9 @@ class MainActivity : Activity() {
                 ui.post { toast("Could not list maps: $error") }
             }
         })
+        } catch (e: Exception) {
+            toast("Offline maps unavailable: ${e.message}")
+        }
     }
 
     private fun setServiceReminder() {
@@ -863,66 +867,97 @@ class MainActivity : Activity() {
     private fun saveMap() {
         val existing = activeDownload
         if (existing != null) {
-            existing.setDownloadState(OfflineRegion.STATE_INACTIVE)
+            try {
+                existing.setDownloadState(OfflineRegion.STATE_INACTIVE)
+            } catch (_: Exception) {
+            }
             activeDownload = null
             setStatus("Offline map download cancelled")
             return
         }
-        val m = map ?: return
-        if (m.cameraPosition.zoom < 10) {
-            toast("Zoom in to your city or route first")
+        val m = map
+        if (m == null || m.style?.isFullyLoaded != true) {
+            toast("Wait for the map to finish loading first")
             return
         }
-        val region = OfflineTilePyramidRegionDefinition(
-            styleUrl,
-            m.projection.visibleRegion.latLngBounds,
-            m.cameraPosition.zoom,
-            14.0,
-            resources.displayMetrics.density
-        )
+        val zoom = m.cameraPosition.zoom
+        if (zoom < 10.0) {
+            toast("Zoom in to your city or route first (zoom ≥ 10)")
+            return
+        }
+        val bounds = try {
+            m.projection.visibleRegion.latLngBounds
+        } catch (_: Exception) {
+            null
+        }
+        if (bounds == null || bounds.latitudeNorth <= bounds.latitudeSouth || bounds.longitudeEast <= bounds.longitudeWest) {
+            toast("Could not read map area — try moving the map slightly")
+            return
+        }
+        val minZoom = zoom.coerceIn(10.0, 14.0)
+        val maxZoom = 14.0
+        val pixelRatio = resources.displayMetrics.density.coerceAtLeast(1f)
         setStatus("Preparing offline map download...")
-        OfflineManager.getInstance(this).createOfflineRegion(
-            region,
-            ByteArray(0),
-            object : OfflineManager.CreateOfflineRegionCallback {
-                override fun onCreate(offlineRegion: OfflineRegion) {
-                    activeDownload = offlineRegion
-                    offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
-                        var done = false
-                        override fun onStatusChanged(status: OfflineRegionStatus) {
-                            val req = status.requiredResourceCount
-                            if (status.isComplete && !done) {
-                                done = true
-                                activeDownload = null
-                                setStatus("Map saved for offline use")
-                                ui.post { toast("Map saved for offline") }
-                            } else if (req > 0 && !done) {
-                                val pct = (100.0 * status.completedResourceCount / req).toInt().coerceIn(0, 100)
-                                setStatus("Downloading map: $pct% (tap Save Map to cancel)")
+        try {
+            val region = OfflineTilePyramidRegionDefinition(
+                styleUrl,
+                bounds,
+                minZoom,
+                maxZoom,
+                pixelRatio
+            )
+            OfflineManager.getInstance(applicationContext).createOfflineRegion(
+                region,
+                ByteArray(0),
+                object : OfflineManager.CreateOfflineRegionCallback {
+                    override fun onCreate(offlineRegion: OfflineRegion) {
+                        activeDownload = offlineRegion
+                        offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
+                            var done = false
+                            override fun onStatusChanged(status: OfflineRegionStatus) {
+                                val req = status.requiredResourceCount
+                                if (status.isComplete && !done) {
+                                    done = true
+                                    activeDownload = null
+                                    setStatus("Map saved for offline use")
+                                    ui.post { toast("Map saved for offline") }
+                                } else if (req > 0 && !done) {
+                                    val pct = (100.0 * status.completedResourceCount / req).toInt().coerceIn(0, 100)
+                                    setStatus("Downloading map: $pct% (tap Save Map to cancel)")
+                                }
                             }
-                        }
 
-                        override fun onError(error: OfflineRegionError) {
+                            override fun onError(error: OfflineRegionError) {
+                                activeDownload = null
+                                setStatus("Download error: ${error.message}")
+                                ui.post { toast("Download problem: ${error.message}") }
+                            }
+
+                            override fun mapboxTileCountLimitExceeded(limit: Long) {
+                                activeDownload = null
+                                setStatus("Area too big — zoom in more")
+                                ui.post { toast("Area too big, zoom in") }
+                            }
+                        })
+                        try {
+                            offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
+                        } catch (e: Exception) {
                             activeDownload = null
-                            setStatus("Download error: ${error.message}")
-                            ui.post { toast("Download problem: ${error.message}") }
+                            setStatus("Download failed: ${e.message}")
                         }
+                    }
 
-                        override fun mapboxTileCountLimitExceeded(limit: Long) {
-                            activeDownload = null
-                            setStatus("Area too big — zoom in more")
-                            ui.post { toast("Area too big, zoom in") }
-                        }
-                    })
-                    offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
+                    override fun onError(error: String) {
+                        setStatus("Download failed: $error")
+                        ui.post { toast(error) }
+                    }
                 }
-
-                override fun onError(error: String) {
-                    setStatus("Download failed: $error")
-                    ui.post { toast(error) }
-                }
-            }
-        )
+            )
+        } catch (e: Exception) {
+            activeDownload = null
+            setStatus("Offline map unavailable: ${e.message}")
+            toast("Save map error: ${e.message}")
+        }
     }
 
     override fun onStart() { super.onStart(); mapView.onStart() }
