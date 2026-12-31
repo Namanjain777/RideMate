@@ -72,8 +72,11 @@ class MainActivity : Activity() {
     private lateinit var vRest: TextView
     private lateinit var vBanner: TextView
 
-    // Settings overlay
+    // Overlays
     private lateinit var settingsOverlay: ScrollView
+    private lateinit var featureOverlay: ScrollView
+    private lateinit var sheetShade: FrameLayout
+    private lateinit var sheetBody: LinearLayout
     private lateinit var statusBar: TextView
 
     private var map: MapLibreMap? = null
@@ -438,8 +441,8 @@ class MainActivity : Activity() {
         }
         dockBtn("↓", "Save Map") { showSaveMapDialog() }
         dockBtn("◫", "Maps") { manageMaps() }
-        dockBtn("⛽", "Petrol") { ask("Litres filled (full tank)") { fuel(it) } }
-        dockBtn("☰", "History") { showHistory() }
+        dockBtn("⛽", "Petrol") { openPetrolScreen() }
+        dockBtn("☰", "History") { openHistoryScreen() }
         dockBtn("⚙", "Settings") { openSettings() }
         riderHud.addView(dock)
         root.addView(riderHud, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.BOTTOM })
@@ -512,12 +515,37 @@ class MainActivity : Activity() {
         viewerHud.addView(vBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         root.addView(viewerHud, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.BOTTOM })
 
-        // 5. Full-screen Settings Overlay (matching ridemate.html grouped cards)
+        // 5. Full-screen Settings & Feature Overlays (matching ridemate.html grouped cards)
         settingsOverlay = ScrollView(this).apply {
             setBackgroundColor(cBg)
             visibility = View.GONE
         }
         root.addView(settingsOverlay, FrameLayout.LayoutParams(-1, -1))
+
+        featureOverlay = ScrollView(this).apply {
+            setBackgroundColor(cBg)
+            visibility = View.GONE
+        }
+        root.addView(featureOverlay, FrameLayout.LayoutParams(-1, -1))
+
+        // 6. Dark Bottom Sheet Modal (Save Map, Set Odo, etc.)
+        sheetShade = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#A6050608"))
+            visibility = View.GONE
+            setOnClickListener { closeSheet() }
+        }
+        sheetBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = topRounded(cCard, 26)
+            setPadding(dp(18), dp(18), dp(18), dp(26))
+            isClickable = true
+        }
+        sheetShade.addView(sheetBody, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.BOTTOM })
+        root.addView(sheetShade, FrameLayout.LayoutParams(-1, -1))
+
+        // Keep toast & status pills above all overlays
+        toastView.bringToFront()
+        statusBar.bringToFront()
 
         setContentView(root)
         mapView.onCreate(b)
@@ -661,16 +689,39 @@ class MainActivity : Activity() {
 
         sectionHeader("Scooter")
         groupCard(
-            settingRow("Set odometer", "Calibrate scooter reading (km)", "Set") { ask("Scooter odometer now (km)") { setOdometer(it) } },
+            settingRow("Set odometer", "Calibrate scooter reading (km)", "Set") { openSetOdoSheet() },
             settingRow("Service reminder", "Alert by odometer interval (km)", "Set") { setServiceReminder() },
             settingRow("Reset trip", "Clear current trip & timer", "Reset") { resetTrip() }
         )
+
+        val pm = getSystemService(PowerManager::class.java)
+        val battOn = pm.isIgnoringBatteryOptimizations(packageName)
+        val battToggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        val battLeft = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        battLeft.addView(TextView(this).apply { text = "Battery optimization"; textSize = 14f; setTextColor(cTx) })
+        battLeft.addView(TextView(this).apply {
+            text = if (battOn) "Exempt (GPS runs in background)" else "Tap to allow background GPS"
+            textSize = 12f; setTextColor(if (battOn) cEm else cT3)
+        })
+        val battToggle = Switch(this).apply {
+            isChecked = battOn
+            setOnClickListener {
+                promptBatteryOptimization()
+                ui.postDelayed({ openSettings() }, 800)
+            }
+        }
+        battToggleRow.addView(battLeft, LinearLayout.LayoutParams(0, -2, 1f))
+        battToggleRow.addView(battToggle)
 
         sectionHeader("Safety")
         groupCard(
             settingRow("Set home spot", "Auto arrival alert within 150m", "Use current") { saveHomeSpot() },
             settingRow("Reached safely", "Send alert to Mom now", "Send") { sendReachedSafely() },
-            settingRow("Battery optimization", "Allow GPS in background", "Allow") { promptBatteryOptimization() }
+            battToggleRow
         )
 
         sectionHeader("Data")
@@ -692,6 +743,280 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun closeSheet() {
+        sheetShade.visibility = View.GONE
+    }
+
+    private fun openSheet(title: String, build: (LinearLayout) -> Unit) {
+        sheetBody.removeAllViews()
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        hdr.addView(TextView(this).apply {
+            text = title; textSize = 19f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        hdr.addView(Button(this).apply {
+            text = "✕"; textSize = 16f; setTextColor(cT2); background = null
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { closeSheet() }
+        })
+        sheetBody.addView(hdr)
+        build(sheetBody)
+        sheetShade.visibility = View.VISIBLE
+        toastView.bringToFront()
+        statusBar.bringToFront()
+    }
+
+    private fun openSetOdoSheet() {
+        val currentOdo = RideService.readDouble(prefs, "base", 0.0) + RideService.readDouble(prefs, "totalKm", 0.0)
+        openSheet("Set Odometer") { body ->
+            body.addView(TextView(this).apply {
+                text = "Current reading: %.1f km".format(currentOdo)
+                textSize = 13f; setTextColor(cT2); setPadding(0, 0, 0, dp(10))
+            })
+            val input = EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setText("%.1f".format(currentOdo))
+                setTextColor(cTx); textSize = 22f; typeface = Typeface.DEFAULT_BOLD
+                background = rounded(cSur, 14, cLine, 1)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+            }
+            body.addView(input, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+            body.addView(Button(this).apply {
+                text = "Save Odometer"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+                setTextColor(Color.parseColor("#14100A")); background = rounded(cAmb, 24)
+                setOnClickListener {
+                    val v = input.text.toString().toDoubleOrNull()
+                    if (v == null || v < 0.0) toast("Enter a valid odometer reading")
+                    else { setOdometer(v); closeSheet() }
+                }
+            }, LinearLayout.LayoutParams(-1, dp(50)))
+        }
+    }
+
+    private fun makeBarChart(values: List<Double>, labels: List<String>, barColor: Int): LinearLayout {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            background = rounded(cCard, 18, cLine, 1)
+            setPadding(dp(12), dp(16), dp(12), dp(12))
+        }
+        val maxV = (values.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
+        val count = values.size.coerceAtMost(8)
+        val start = values.size - count
+        for (i in start until values.size) {
+            val v = values[i]
+            val hDp = (8 + (v / maxV) * 86).toInt()
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            }
+            col.addView(TextView(this).apply {
+                text = if (v >= 10) "%.0f".format(v) else "%.1f".format(v)
+                textSize = 9f; setTextColor(cT2); gravity = Gravity.CENTER
+            })
+            col.addView(View(this).apply {
+                background = rounded(barColor, 4)
+            }, LinearLayout.LayoutParams(dp(18), dp(hDp)).apply { topMargin = dp(3); bottomMargin = dp(4) })
+            col.addView(TextView(this).apply {
+                text = labels.getOrElse(i) { "" }
+                textSize = 9f; setTextColor(cT3); gravity = Gravity.CENTER
+            })
+            wrap.addView(col, LinearLayout.LayoutParams(0, dp(128), 1f))
+        }
+        return wrap
+    }
+
+    private fun openPetrolScreen() {
+        val fuels = RideStore.getFuels(prefs)
+        val totalL = fuels.sumOf { it.optDouble("litres", 0.0) }
+        val totalCost = fuels.sumOf { it.optDouble("cost", 0.0) }
+        val mileages = fuels.mapNotNull { if (it.has("mileage")) it.optDouble("mileage") else null }
+        val avgMile = if (mileages.isNotEmpty()) mileages.average() else 0.0
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(42), dp(14), dp(30))
+        }
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(14))
+        }
+        hdr.addView(Button(this).apply {
+            text = "‹ Back"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+            setTextColor(cAmb); background = null
+            setOnClickListener { featureOverlay.visibility = View.GONE }
+        })
+        hdr.addView(TextView(this).apply {
+            text = "Petrol & Mileage"; textSize = 20f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        hdr.addView(View(this), LinearLayout.LayoutParams(dp(64), 1))
+        wrap.addView(hdr)
+
+        // Summary Row
+        val sumRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, 0, 0, dp(12)) }
+        fun sumCard(lbl: String, v: String, col: Int): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(cCard, 16, cLine, 1); setPadding(dp(12), dp(10), dp(12), dp(10))
+            addView(TextView(this@MainActivity).apply { text = lbl; textSize = 10f; setTextColor(cT3) })
+            addView(TextView(this@MainActivity).apply { text = v; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(col) })
+        }
+        sumRow.addView(sumCard("AVG MILEAGE", if (avgMile > 0) "%.1f km/l".format(avgMile) else "—", cSky), LinearLayout.LayoutParams(0, -2, 1f))
+        sumRow.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        sumRow.addView(sumCard("TOTAL SPEND", "₹%.0f".format(totalCost), cAmb), LinearLayout.LayoutParams(0, -2, 1f))
+        sumRow.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        sumRow.addView(sumCard("LITRES", "%.1f L".format(totalL), cEm), LinearLayout.LayoutParams(0, -2, 1f))
+        wrap.addView(sumRow)
+
+        // Log Fill-up Card
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(cCard, 18, cLine, 1); setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+        form.addView(TextView(this).apply { text = "Log Full Tank Fill-up"; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx); setPadding(0, 0, 0, dp(8)) })
+        val fRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val litIn = EditText(this).apply {
+            hint = "Litres (e.g. 4.2)"; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setTextColor(cTx); setHintTextColor(cT3); background = rounded(cSur, 10); setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val costIn = EditText(this).apply {
+            hint = "Cost ₹ (optional)"; inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setTextColor(cTx); setHintTextColor(cT3); background = rounded(cSur, 10); setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        fRow.addView(litIn, LinearLayout.LayoutParams(0, -2, 1f))
+        fRow.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        fRow.addView(costIn, LinearLayout.LayoutParams(0, -2, 1f))
+        form.addView(fRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        form.addView(Button(this).apply {
+            text = "Save Fill-up"; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+            setTextColor(Color.parseColor("#14100A")); background = rounded(cAmb, 22)
+            setOnClickListener {
+                val l = litIn.text.toString().toDoubleOrNull()
+                if (l == null || l <= 0.0) { toast("Enter valid litres"); return@setOnClickListener }
+                val c = costIn.text.toString().toDoubleOrNull() ?: 0.0
+                fuel(l, c)
+                openPetrolScreen()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(46)))
+        wrap.addView(form, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        // Mileage Graph
+        if (mileages.isNotEmpty()) {
+            wrap.addView(TextView(this).apply { text = "Mileage Trend (km/l)"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cT2); setPadding(dp(4), 0, 0, dp(6)) })
+            val lbls = mileages.indices.map { "#${it + 1}" }
+            wrap.addView(makeBarChart(mileages, lbls, cSky), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        }
+
+        // Fuel Logs
+        wrap.addView(TextView(this).apply { text = "Recent Fill-ups"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cT2); setPadding(dp(4), 0, 0, dp(6)) })
+        val listCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rounded(cCard, 18, cLine, 1); setPadding(dp(14), dp(4), dp(14), dp(4)) }
+        if (fuels.isEmpty()) {
+            listCard.addView(TextView(this).apply { text = "No petrol logs yet."; textSize = 13f; setTextColor(cT3); setPadding(0, dp(14), 0, dp(14)) })
+        } else {
+            val df = java.text.SimpleDateFormat("dd MMM", java.util.Locale.getDefault())
+            fuels.reversed().forEachIndexed { idx, o ->
+                if (idx > 0) listCard.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(-1, dp(1)))
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
+                val mStr = if (o.has("mileage")) " · %.1f km/l".format(o.optDouble("mileage")) else ""
+                val cVal = o.optDouble("cost", 0.0)
+                val cStr = if (cVal > 0) "₹%.0f".format(cVal) else ""
+                val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                left.addView(TextView(this).apply { text = "${df.format(java.util.Date(o.optLong("ts")))} · %.1f L".format(o.optDouble("litres")); textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx) })
+                left.addView(TextView(this).apply { text = "Odo %.1f km$mStr".format(o.optDouble("odo")); textSize = 12f; setTextColor(cT3) })
+                r.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+                r.addView(TextView(this).apply { text = cStr; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cAmb) })
+                listCard.addView(r)
+            }
+        }
+        wrap.addView(listCard)
+
+        featureOverlay.removeAllViews(); featureOverlay.addView(wrap); featureOverlay.visibility = View.VISIBLE
+        toastView.bringToFront(); statusBar.bringToFront()
+    }
+
+    private fun openHistoryScreen() {
+        val rides = RideStore.getRides(prefs)
+        val fuels = RideStore.getFuels(prefs)
+        val totalKm = rides.sumOf { it.optDouble("km", 0.0) }
+        val totalCost = fuels.sumOf { it.optDouble("cost", 0.0) }
+        val avgSpd = if (rides.isNotEmpty()) rides.map { it.optDouble("avg", 0.0) }.average() else 0.0
+        val mileages = fuels.mapNotNull { if (it.has("mileage")) it.optDouble("mileage") else null }
+        val avgMile = if (mileages.isNotEmpty()) mileages.average() else 0.0
+
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(42), dp(14), dp(30))
+        }
+        val hdr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 0, 0, dp(14)) }
+        hdr.addView(Button(this).apply {
+            text = "‹ Back"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+            setTextColor(cAmb); background = null
+            setOnClickListener { featureOverlay.visibility = View.GONE }
+        })
+        hdr.addView(TextView(this).apply {
+            text = "History & Insights"; textSize = 20f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        hdr.addView(Button(this).apply {
+            text = "CSV"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+            setTextColor(cAmb); background = null; setOnClickListener { exportCsv() }
+        })
+        wrap.addView(hdr)
+
+        fun iCard(lbl: String, v: String, col: Int): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = rounded(cCard, 16, cLine, 1); setPadding(dp(14), dp(12), dp(14), dp(12))
+            addView(TextView(this@MainActivity).apply { text = lbl; textSize = 10f; setTextColor(cT3) })
+            addView(TextView(this@MainActivity).apply { text = v; textSize = 20f; typeface = Typeface.DEFAULT_BOLD; setTextColor(col) })
+        }
+        val r1 = LinearLayout(this).apply {
+            addView(iCard("TOTAL RIDES", "${rides.size}", cTx), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
+            addView(iCard("DISTANCE", "%.1f km".format(totalKm), cEm), LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val r2 = LinearLayout(this).apply {
+            setPadding(0, dp(8), 0, dp(14))
+            addView(iCard("AVG SPEED", "%.1f km/h".format(avgSpd), cSky), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
+            addView(iCard("FUEL COST", "₹%.0f".format(totalCost), cAmb), LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        wrap.addView(r1); wrap.addView(r2)
+
+        if (avgMile > 0.0) {
+            wrap.addView(TextView(this).apply {
+                text = "Insight: Avg mileage %.1f km/l · Est. cost/km ₹%.2f".format(avgMile, if (totalKm > 0 && totalCost > 0) totalCost / totalKm else 0.0)
+                textSize = 12f; setTextColor(cEm); background = rounded(cEmSoft, 14); setPadding(dp(14), dp(10), dp(14), dp(10))
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        }
+
+        if (rides.isNotEmpty()) {
+            wrap.addView(TextView(this).apply { text = "Recent Ride Distances (km)"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cT2); setPadding(dp(4), 0, 0, dp(6)) })
+            val df = java.text.SimpleDateFormat("dd", java.util.Locale.getDefault())
+            val vals = rides.map { it.optDouble("km", 0.0) }
+            val lbls = rides.map { df.format(java.util.Date(it.optLong("ts"))) }
+            wrap.addView(makeBarChart(vals, lbls, cAmb), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        }
+
+        wrap.addView(TextView(this).apply { text = "Completed Rides"; textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cT2); setPadding(dp(4), 0, 0, dp(6)) })
+        val listCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rounded(cCard, 18, cLine, 1); setPadding(dp(14), dp(4), dp(14), dp(4)) }
+        if (rides.isEmpty()) {
+            listCard.addView(TextView(this).apply { text = "No completed rides yet."; textSize = 13f; setTextColor(cT3); setPadding(0, dp(14), 0, dp(14)) })
+        } else {
+            val df = java.text.SimpleDateFormat("dd MMM · HH:mm", java.util.Locale.getDefault())
+            rides.reversed().forEachIndexed { idx, o ->
+                if (idx > 0) listCard.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(-1, dp(1)))
+                val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
+                val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                left.addView(TextView(this).apply { text = df.format(java.util.Date(o.optLong("ts"))); textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx) })
+                left.addView(TextView(this).apply { text = "%d min · avg %.1f km/h".format(o.optLong("min"), o.optDouble("avg")); textSize = 12f; setTextColor(cT3) })
+                r.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+                r.addView(TextView(this).apply { text = "%.2f km".format(o.optDouble("km")); textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cEm) })
+                listCard.addView(r)
+            }
+        }
+        wrap.addView(listCard)
+
+        featureOverlay.removeAllViews(); featureOverlay.addView(wrap); featureOverlay.visibility = View.VISIBLE
+        toastView.bringToFront(); statusBar.bringToFront()
+    }
+
     private fun showSaveMapDialog() {
         val existing = activeDownload
         if (existing != null) {
@@ -706,39 +1031,68 @@ class MainActivity : Activity() {
             toast("Wait for the map to finish loading first")
             return
         }
-        val options = arrayOf(
-            "Save ~500 sq km around center (zoom 9–13)",
-            "Save current visible area (zoom 10–14)"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Save offline map")
-            .setItems(options) { _, which ->
-                if (which == 0) {
-                    val center = m.cameraPosition.target ?: return@setItems
-                    val halfLat = 0.101
-                    val cosLat = Math.cos(Math.toRadians(center.latitude)).coerceAtLeast(0.2)
-                    val halfLng = 0.101 / cosLat
-                    val bounds = LatLngBounds.Builder()
-                        .include(LatLng(center.latitude + halfLat, center.longitude + halfLng))
-                        .include(LatLng(center.latitude - halfLat, center.longitude - halfLng))
-                        .build()
-                    startOfflineDownload(bounds, 9.0, 13.0)
-                } else {
-                    val zoom = m.cameraPosition.zoom
-                    if (zoom < 8.0) {
-                        toast("Zoom in to your city or route first (zoom ≥ 8)")
-                        return@setItems
-                    }
-                    val bounds = try { m.projection.visibleRegion.latLngBounds } catch (_: Exception) { null }
-                    if (bounds == null || bounds.latitudeNorth <= bounds.latitudeSouth || bounds.longitudeEast <= bounds.longitudeWest) {
-                        toast("Could not read map area — move map slightly")
-                        return@setItems
-                    }
-                    startOfflineDownload(bounds, zoom.coerceIn(8.0, 14.0), 14.0)
-                }
+        var selected = 0
+        openSheet("Save offline map") { body ->
+            val opt1 = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(cGlow, 18, cAmb, 1)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            opt1.addView(TextView(this).apply { text = "Save ~500 sq km around center"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx) })
+            opt1.addView(TextView(this).apply { text = "Zoom 9–13 · ~22.4 × 22.4 km"; textSize = 12f; setTextColor(cT2) })
+
+            val opt2 = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(cSur, 18, cLine, 1)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+            }
+            opt2.addView(TextView(this).apply { text = "Save current visible area"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx) })
+            opt2.addView(TextView(this).apply { text = "Zoom 10–14 · Screen bounds"; textSize = 12f; setTextColor(cT2) })
+
+            opt1.setOnClickListener {
+                selected = 0
+                opt1.background = rounded(cGlow, 18, cAmb, 1)
+                opt2.background = rounded(cSur, 18, cLine, 1)
+            }
+            opt2.setOnClickListener {
+                selected = 1
+                opt2.background = rounded(cGlow, 18, cAmb, 1)
+                opt1.background = rounded(cSur, 18, cLine, 1)
+            }
+
+            body.addView(opt1, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            body.addView(opt2, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+            body.addView(Button(this).apply {
+                text = "Download map"; textSize = 16f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+                setTextColor(Color.parseColor("#14100A")); background = rounded(cAmb, 26)
+                setOnClickListener {
+                    closeSheet()
+                    if (selected == 0) {
+                        val center = m.cameraPosition.target ?: return@setOnClickListener
+                        val halfLat = 0.101
+                        val cosLat = Math.cos(Math.toRadians(center.latitude)).coerceAtLeast(0.2)
+                        val halfLng = 0.101 / cosLat
+                        val bounds = LatLngBounds.Builder()
+                            .include(LatLng(center.latitude + halfLat, center.longitude + halfLng))
+                            .include(LatLng(center.latitude - halfLat, center.longitude - halfLng))
+                            .build()
+                        startOfflineDownload(bounds, 9.0, 13.0)
+                    } else {
+                        val zoom = m.cameraPosition.zoom
+                        if (zoom < 8.0) {
+                            toast("Zoom in first (zoom ≥ 8)")
+                            return@setOnClickListener
+                        }
+                        val bounds = try { m.projection.visibleRegion.latLngBounds } catch (_: Exception) { null }
+                        if (bounds == null || bounds.latitudeNorth <= bounds.latitudeSouth || bounds.longitudeEast <= bounds.longitudeWest) {
+                            toast("Could not read map area — move map slightly")
+                            return@setOnClickListener
+                        }
+                        startOfflineDownload(bounds, zoom.coerceIn(8.0, 14.0), 14.0)
+                    }
+                }
+            }, LinearLayout.LayoutParams(-1, dp(52)))
+        }
     }
 
     private fun startOfflineDownload(bounds: LatLngBounds, minZoom: Double, maxZoom: Double) {
@@ -842,14 +1196,15 @@ class MainActivity : Activity() {
         ui.post {
             toastView.text = s
             toastView.visibility = View.VISIBLE
-            ui.postDelayed({ toastView.visibility = View.GONE }, 2200)
+            toastView.bringToFront()
+            ui.postDelayed({ toastView.visibility = View.GONE }, 2400)
         }
     }
 
     private fun setStatus(msg: String?) {
         ui.post {
             if (msg.isNullOrEmpty()) statusBar.visibility = View.GONE
-            else { statusBar.text = msg; statusBar.visibility = View.VISIBLE }
+            else { statusBar.text = msg; statusBar.visibility = View.VISIBLE; statusBar.bringToFront() }
         }
     }
 
@@ -871,7 +1226,7 @@ class MainActivity : Activity() {
         toast("Odometer updated")
     }
 
-    private fun fuel(litres: Double) {
+    private fun fuel(litres: Double, cost: Double = 0.0) {
         val base = RideService.readDouble(prefs, "base", 0.0)
         val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
         val lastFill = RideService.readDouble(prefs, "lastFill", -1.0)
@@ -880,10 +1235,10 @@ class MainActivity : Activity() {
         val mileage = if (lastFill >= 0.0 && totalKm > lastFill) (totalKm - lastFill) / litres else null
         if (mileage != null) RideService.writeDouble(edit, "mileage", mileage)
         edit.apply()
-        RideStore.addFuel(prefs, base + totalKm, litres, mileage)
+        RideStore.addFuel(prefs, base + totalKm, litres, mileage, cost)
         LiveSync.enqueueEvent(prefs, "fuel", org.json.JSONObject().apply {
             put("ts", System.currentTimeMillis()); put("odo", base + totalKm)
-            put("litres", litres); put("lat", RideService.lastLat); put("lng", RideService.lastLng)
+            put("litres", litres); put("cost", cost); put("lat", RideService.lastLat); put("lng", RideService.lastLng)
         })
         toast(if (mileage != null) "Logged %.1f L (%.1f km/l)".format(litres, mileage) else "Logged %.1f L".format(litres))
     }
@@ -896,15 +1251,36 @@ class MainActivity : Activity() {
     }
 
     private fun saveHomeSpot() {
-        if (!RideService.hasFix) { toast("Start a ride briefly so GPS gets your Home location"); return }
+        var lat = RideService.lastLat
+        var lng = RideService.lastLng
+        var ok = RideService.hasFix
+        if (!ok && hasFineLocation()) {
+            try {
+                val lm = getSystemService(LocationManager::class.java)
+                val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                if (loc != null) { lat = loc.latitude; lng = loc.longitude; ok = true }
+            } catch (_: SecurityException) {}
+        }
+        if (!ok) {
+            val target = map?.cameraPosition?.target
+            if (target != null && (target.latitude != 0.0 || target.longitude != 0.0)) {
+                lat = target.latitude; lng = target.longitude; ok = true
+            }
+        }
+        if (!ok) { toast("Could not get location — enable GPS or move map"); return }
         val edit = prefs.edit()
-        RideService.writeDouble(edit, LiveSync.KEY_HOME_LAT, RideService.lastLat)
-        RideService.writeDouble(edit, LiveSync.KEY_HOME_LNG, RideService.lastLng)
+        RideService.writeDouble(edit, LiveSync.KEY_HOME_LAT, lat)
+        RideService.writeDouble(edit, LiveSync.KEY_HOME_LNG, lng)
         edit.apply()
-        toast("Home spot saved")
+        toast("Home spot saved (%.4f, %.4f)".format(lat, lng))
     }
 
     private fun sendReachedSafely() {
+        if (!LiveSync.isConfigured(prefs)) {
+            toast("Set your Ride Code in Family live sync first")
+            return
+        }
         LiveSync.enqueueEvent(prefs, "reached", org.json.JSONObject().apply {
             put("ts", System.currentTimeMillis()); put("lat", RideService.lastLat); put("lng", RideService.lastLng); put("auto", false)
         })

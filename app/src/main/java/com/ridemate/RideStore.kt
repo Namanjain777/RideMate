@@ -30,24 +30,39 @@ object RideStore {
         p.edit().putString(KEY_RIDES, arr.toString()).apply()
     }
 
-    fun addFuel(p: SharedPreferences, odoKm: Double, litres: Double, mileage: Double?) {
+    fun addFuel(p: SharedPreferences, odoKm: Double, litres: Double, mileage: Double?, cost: Double = 0.0) {
         val arr = readArray(p, KEY_FUELS)
         arr.put(JSONObject().apply {
             put("ts", System.currentTimeMillis())
             put("odo", odoKm)
             put("litres", litres)
+            put("cost", cost)
             if (mileage != null) put("mileage", mileage)
         })
         p.edit().putString(KEY_FUELS, arr.toString()).apply()
     }
 
-    fun formatRideHistory(p: SharedPreferences): String {
+    fun getRides(p: SharedPreferences): List<JSONObject> {
         val arr = readArray(p, KEY_RIDES)
-        if (arr.length() == 0) return "No completed rides yet."
+        val out = mutableListOf<JSONObject>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
+        return out
+    }
+
+    fun getFuels(p: SharedPreferences): List<JSONObject> {
+        val arr = readArray(p, KEY_FUELS)
+        val out = mutableListOf<JSONObject>()
+        for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { out.add(it) }
+        return out
+    }
+
+    fun formatRideHistory(p: SharedPreferences): String {
+        val list = getRides(p)
+        if (list.isEmpty()) return "No completed rides yet."
         val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
         val sb = StringBuilder()
-        for (i in arr.length() - 1 downTo 0) {
-            val o = arr.getJSONObject(i)
+        for (i in list.size - 1 downTo 0) {
+            val o = list[i]
             sb.append(df.format(Date(o.optLong("ts"))))
                 .append("  ·  %.2f km  ·  %d min  ·  avg %.1f km/h\n".format(
                     o.optDouble("km"), o.optLong("min"), o.optDouble("avg")
@@ -59,26 +74,23 @@ object RideStore {
     fun buildCsv(p: SharedPreferences): String {
         val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
         val sb = StringBuilder()
-        sb.append("type,date,distance_or_odo_km,duration_min_or_litres,avg_kmh_or_mileage\n")
-        val rides = readArray(p, KEY_RIDES)
-        for (i in 0 until rides.length()) {
-            val o = rides.getJSONObject(i)
-            sb.append("ride,%s,%.2f,%d,%.1f\n".format(
+        sb.append("type,date,distance_or_odo_km,duration_min_or_litres,avg_kmh_or_mileage,cost\n")
+        for (o in getRides(p)) {
+            sb.append("ride,%s,%.2f,%d,%.1f,0\n".format(
                 df.format(Date(o.optLong("ts"))),
                 o.optDouble("km"),
                 o.optLong("min"),
                 o.optDouble("avg")
             ))
         }
-        val fuels = readArray(p, KEY_FUELS)
-        for (i in 0 until fuels.length()) {
-            val o = fuels.getJSONObject(i)
+        for (o in getFuels(p)) {
             val m = if (o.has("mileage")) "%.1f".format(o.optDouble("mileage")) else ""
-            sb.append("fuel,%s,%.1f,%.2f,%s\n".format(
+            sb.append("fuel,%s,%.1f,%.2f,%s,%.2f\n".format(
                 df.format(Date(o.optLong("ts"))),
                 o.optDouble("odo"),
                 o.optDouble("litres"),
-                m
+                m,
+                o.optDouble("cost", 0.0)
             ))
         }
         return sb.toString()
