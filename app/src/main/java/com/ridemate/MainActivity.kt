@@ -24,6 +24,13 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.offline.*
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
 
 class MainActivity : Activity() {
     // Exact ridemate.html palette
@@ -84,8 +91,12 @@ class MainActivity : Activity() {
     private var dlProgressBar: View? = null
     private var dlStatusTxt: TextView? = null
     private var lastViewerPollMs = 0L
+    private var lastMomCheckMs = 0L
+    private var momWatching = false
     private var lastViewerData: org.json.JSONObject? = null
     private var viewerErr: String? = null
+    private var destLat: Double? = null
+    private var destLng: Double? = null
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences(RideService.PREFS, MODE_PRIVATE) }
 
@@ -129,13 +140,30 @@ class MainActivity : Activity() {
                 sosHeaderBtn.visibility = View.VISIBLE
 
                 val running = RideService.running
+                val now = System.currentTimeMillis()
+                if (LiveSync.isConfigured(prefs) && now - lastMomCheckMs >= 15_000L) {
+                    lastMomCheckMs = now
+                    LiveSync.fetchRideState(prefs) { d, _ ->
+                        val vts = d?.optLong("viewerLastSeen", 0L) ?: 0L
+                        momWatching = vts > 0L && (System.currentTimeMillis() - vts) < 35_000L
+                    }
+                }
                 pill.text = when {
+                    momWatching -> "● MOM WATCHING"
                     !running -> "READY"
                     RideService.gpsActive -> "● LIVE GPS"
                     else -> "WAITING GPS"
                 }
-                pill.setTextColor(if (running && RideService.gpsActive) cEm else cT2)
-                pill.background = rounded(if (running && RideService.gpsActive) cEmSoft else cSur, 20)
+                pill.setTextColor(when {
+                    momWatching -> cSky
+                    running && RideService.gpsActive -> cEm
+                    else -> cT2
+                })
+                pill.background = rounded(when {
+                    momWatching -> cSkySoft
+                    running && RideService.gpsActive -> cEmSoft
+                    else -> cSur
+                }, 20)
 
                 val spd = RideService.speed
                 spdTxt.text = "%.0f".format(spd)
@@ -269,6 +297,15 @@ class MainActivity : Activity() {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener { confirmSos() }
         }
+        val searchBtn = Button(this).apply {
+            text = "⌕"
+            textSize = 20f
+            setTextColor(cTx)
+            background = null
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { openSearchSheet() }
+        }
         val menuBtn = Button(this).apply {
             text = "☰"
             textSize = 18f
@@ -280,8 +317,9 @@ class MainActivity : Activity() {
         }
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(pill)
-        header.addView(View(this), LinearLayout.LayoutParams(dp(6), 1))
+        header.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
         header.addView(sosHeaderBtn)
+        header.addView(searchBtn)
         header.addView(menuBtn)
         val headerLp = FrameLayout.LayoutParams(-1, dp(54)).apply {
             gravity = Gravity.TOP
@@ -1302,13 +1340,122 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, msg) }, "Send SOS"))
     }
 
+    private fun ensureMapOverlays(style: Style) {
+        try {
+            if (style.getSource("rm-route-src") == null) {
+                style.addSource(GeoJsonSource("rm-route-src"))
+                style.addLayer(
+                    LineLayer("rm-route-layer", "rm-route-src").withProperties(
+                        PropertyFactory.lineColor(Color.parseColor("#F59E0B")),
+                        PropertyFactory.lineWidth(4.5f),
+                        PropertyFactory.lineCap("round"),
+                        PropertyFactory.lineJoin("round")
+                    )
+                )
+            }
+            if (style.getSource("rm-live-src") == null) {
+                style.addSource(GeoJsonSource("rm-live-src"))
+                style.addLayer(
+                    CircleLayer("rm-live-halo", "rm-live-src").withProperties(
+                        PropertyFactory.circleRadius(18f),
+                        PropertyFactory.circleColor(Color.parseColor("#38BDF8")),
+                        PropertyFactory.circleOpacity(0.28f)
+                    )
+                )
+                style.addLayer(
+                    CircleLayer("rm-live-dot", "rm-live-src").withProperties(
+                        PropertyFactory.circleRadius(7f),
+                        PropertyFactory.circleColor(Color.parseColor("#38BDF8")),
+                        PropertyFactory.circleStrokeWidth(2.5f),
+                        PropertyFactory.circleStrokeColor(Color.WHITE)
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateLiveMarker(lat: Double, lng: Double) {
+        val style = map?.style ?: return
+        ensureMapOverlays(style)
+        try {
+            val src = style.getSourceAs<GeoJsonSource>("rm-live-src")
+            src?.setGeoJson(Feature.fromGeometry(Point.fromLngLat(lng, lat)))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateRouteLine(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double) {
+        val style = map?.style ?: return
+        ensureMapOverlays(style)
+        try {
+            val line = LineString.fromLngLats(listOf(Point.fromLngLat(fromLng, fromLat), Point.fromLngLat(toLng, toLat)))
+            val src = style.getSourceAs<GeoJsonSource>("rm-route-src")
+            src?.setGeoJson(Feature.fromGeometry(line))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openSearchSheet() {
+        openSheet("Search destination") { body ->
+            val input = EditText(this).apply {
+                hint = "e.g. India Gate, Jaipur, Station"
+                setTextColor(cTx); setHintTextColor(cT3); textSize = 15f
+                background = rounded(cSur, 14, cLine, 1)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
+            val resultsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            body.addView(input, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            body.addView(Button(this).apply {
+                text = "Search"; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+                setTextColor(Color.parseColor("#14100A")); background = rounded(cAmb, 22)
+                setOnClickListener {
+                    val q = input.text.toString()
+                    resultsBox.removeAllViews()
+                    toast("Searching...")
+                    LiveSync.searchPlace(q) { list, err ->
+                        ui.post {
+                            if (err != null || list.isEmpty()) {
+                                toast(err ?: "No places found")
+                                return@post
+                            }
+                            for ((name, lat, lng) in list) {
+                                val row = TextView(this@MainActivity).apply {
+                                    text = name
+                                    textSize = 13f; setTextColor(cTx)
+                                    background = rounded(cSur, 12, cLine, 1)
+                                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                                    setOnClickListener {
+                                        destLat = lat; destLng = lng
+                                        closeSheet()
+                                        map?.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lng)).zoom(14.0).build()
+                                        val sLat = if (RideService.hasFix) RideService.lastLat else map?.cameraPosition?.target?.latitude ?: lat
+                                        val sLng = if (RideService.hasFix) RideService.lastLng else map?.cameraPosition?.target?.longitude ?: lng
+                                        updateRouteLine(sLat, sLng, lat, lng)
+                                        toast("Route line drawn")
+                                    }
+                                }
+                                resultsBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+                            }
+                        }
+                    }
+                }
+            }, LinearLayout.LayoutParams(-1, dp(46)))
+            body.addView(resultsBox)
+        }
+    }
+
     private fun pollViewerState() {
+        LiveSync.touchViewer(prefs)
         LiveSync.fetchRideState(prefs) { data, err ->
             ui.post {
                 lastViewerData = data; viewerErr = err
                 if (data != null) {
                     val lat = data.optDouble("lat", 0.0); val lng = data.optDouble("lng", 0.0)
-                    if (lat != 0.0 || lng != 0.0) map?.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lng)).zoom(15.0).build()
+                    if (lat != 0.0 || lng != 0.0) {
+                        updateLiveMarker(lat, lng)
+                        map?.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lng)).zoom(15.0).build()
+                    }
                 }
                 renderViewer()
             }

@@ -107,6 +107,45 @@ object LiveSync {
         }
     }
 
+    fun touchViewer(p: SharedPreferences) {
+        val endpoint = buildEndpoint(p) ?: return
+        io.execute {
+            val json = JSONObject().put("viewerLastSeen", System.currentTimeMillis())
+            httpPatch(endpoint, json.toString())
+        }
+    }
+
+    /** Free OpenStreetMap Nominatim place search (no API key required). */
+    fun searchPlace(query: String, onResult: (List<Triple<String, Double, Double>>, String?) -> Unit) {
+        val q = query.trim()
+        if (q.isEmpty()) { onResult(emptyList(), "Enter a place name"); return }
+        io.execute {
+            try {
+                val enc = java.net.URLEncoder.encode(q, "UTF-8")
+                val url = "https://nominatim.openstreetmap.org/search?q=$enc&format=json&limit=5"
+                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    setRequestProperty("User-Agent", "RideMate-Android/1.0")
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) { conn.disconnect(); onResult(emptyList(), "Search failed (HTTP $code)"); return@execute }
+                val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                conn.disconnect()
+                val arr = JSONArray(body)
+                val out = mutableListOf<Triple<String, Double, Double>>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    out.add(Triple(o.optString("display_name"), o.optString("lat").toDouble(), o.optString("lon").toDouble()))
+                }
+                onResult(out, null)
+            } catch (e: Exception) {
+                onResult(emptyList(), e.message ?: "Network error")
+            }
+        }
+    }
+
     fun fetchRideState(p: SharedPreferences, onResult: (JSONObject?, String?) -> Unit) {
         val endpoint = buildEndpoint(p)
         if (endpoint == null) {
