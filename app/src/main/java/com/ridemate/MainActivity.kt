@@ -444,8 +444,8 @@ class MainActivity : Activity() {
         dockItem("↓", "Save Map") { saveMap() }
         dockItem("◫", "Maps") { manageMaps() }
         dockItem("⛽", "Petrol") { ask("Litres filled (full tank)") { fuel(it) } }
-        dockItem("◎", "Set Odo") { ask("Scooter odometer now (km)") { setOdometer(it) } }
         dockItem("☰", "History") { showHistory() }
+        dockItem("⚙", "Settings") { showMoreMenu() }
         root.addView(dock)
 
         // Raise MapLibre offline tile limit so large 500 sq km regions download cleanly
@@ -604,6 +604,7 @@ class MainActivity : Activity() {
         val items = arrayOf(
             modeLabel,
             "Family sync setup (Firebase & code)",
+            "Set odometer reading",
             "Reached safely (send alert)",
             "Set Home spot (auto arrival alert)",
             "Service reminder",
@@ -612,19 +613,21 @@ class MainActivity : Activity() {
             "Export CSV (rides & fuel)"
         )
         AlertDialog.Builder(this)
-            .setTitle("RideMate")
+            .setTitle("Settings")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> toggleMode()
                     1 -> showFamilySetup()
-                    2 -> sendReachedSafely()
-                    3 -> saveHomeSpot()
-                    4 -> setServiceReminder()
-                    5 -> promptBatteryOptimization()
-                    6 -> resetTrip()
-                    7 -> exportCsv()
+                    2 -> ask("Scooter odometer now (km)") { setOdometer(it) }
+                    3 -> sendReachedSafely()
+                    4 -> saveHomeSpot()
+                    5 -> setServiceReminder()
+                    6 -> promptBatteryOptimization()
+                    7 -> resetTrip()
+                    8 -> exportCsv()
                 }
             }
+            .setNegativeButton("Close", null)
             .show()
     }
 
