@@ -17,6 +17,7 @@ import android.widget.*
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.modes.CameraMode
 import org.maplibre.android.maps.MapLibreMap
@@ -25,49 +26,60 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.offline.*
 
 class MainActivity : Activity() {
-    // Gaddi Twilight Gold Palette
+    // Exact ridemate.html palette
     private val cBg = Color.parseColor("#0D0E11")
     private val cCard = Color.parseColor("#161920")
-    private val cCardAlt = Color.parseColor("#1F242E")
-    private val cBorder = Color.parseColor("#2B3240")
-    private val cGold = Color.parseColor("#F59E0B")
-    private val cGoldSoft = Color.parseColor("#33F59E0B")
-    private val cGreen = Color.parseColor("#10B981")
-    private val cGreenSoft = Color.parseColor("#2910B981")
-    private val cCyan = Color.parseColor("#38BDF8")
-    private val cDanger = Color.parseColor("#EF4444")
-    private val cDangerSoft = Color.parseColor("#33EF4444")
-    private val cText = Color.parseColor("#F8FAFC")
-    private val cSub = Color.parseColor("#94A3B8")
-    private val cMuted = Color.parseColor("#64748B")
-    private val cTabBar = Color.parseColor("#101318")
+    private val cGlass = Color.parseColor("#D6161920")
+    private val cSur = Color.parseColor("#1F242E")
+    private val cLine = Color.parseColor("#2B3240")
+    private val cAmb = Color.parseColor("#F59E0B")
+    private val cGlow = Color.parseColor("#29F59E0B")
+    private val cEm = Color.parseColor("#10B981")
+    private val cEmSoft = Color.parseColor("#2410B981")
+    private val cSky = Color.parseColor("#38BDF8")
+    private val cSkySoft = Color.parseColor("#2438BDF8")
+    private val cRed = Color.parseColor("#EF4444")
+    private val cRedSoft = Color.parseColor("#26EF4444")
+    private val cTx = Color.parseColor("#F8FAFC")
+    private val cT2 = Color.parseColor("#94A3B8")
+    private val cT3 = Color.parseColor("#64748B")
+    private val cDock = Color.parseColor("#101318")
 
     private val styleUrl = "https://tiles.openfreemap.org/styles/liberty"
     private lateinit var mapView: MapView
-    private lateinit var modeBadge: TextView
-    private lateinit var statusBanner: TextView
-    private lateinit var viewerStrip: TextView
+    private lateinit var pill: TextView
+    private lateinit var sosHeaderBtn: Button
+    private lateinit var toastView: TextView
 
-    // 2x2 Metric Card Views
-    private lateinit var m1Label: TextView
-    private lateinit var m1Value: TextView
-    private lateinit var m1Unit: TextView
-    private lateinit var m2Label: TextView
-    private lateinit var m2Value: TextView
-    private lateinit var m2Unit: TextView
-    private lateinit var m3Label: TextView
-    private lateinit var m3Value: TextView
-    private lateinit var m3Unit: TextView
-    private lateinit var m4Label: TextView
-    private lateinit var m4Value: TextView
-    private lateinit var m4Unit: TextView
+    // Rider HUD views
+    private lateinit var riderHud: LinearLayout
+    private lateinit var spdTxt: TextView
+    private lateinit var timeBadge: TextView
+    private val tickBars = mutableListOf<View>()
+    private lateinit var tripVal: TextView
+    private lateinit var odoVal: TextView
+    private lateinit var mileVal: TextView
+    private lateinit var rideCta: Button
 
-    private lateinit var startBtn: Button
-    private lateinit var stopBtn: Button
-    private lateinit var rideRow: LinearLayout
+    // Viewer HUD views
+    private lateinit var viewerHud: LinearLayout
+    private lateinit var vSpd: TextView
+    private lateinit var vTrip: TextView
+    private lateinit var vBatCard: LinearLayout
+    private lateinit var vBat: TextView
+    private lateinit var vSeen: TextView
+    private lateinit var vFuel: TextView
+    private lateinit var vRest: TextView
+    private lateinit var vBanner: TextView
+
+    // Settings overlay
+    private lateinit var settingsOverlay: ScrollView
+    private lateinit var statusBar: TextView
 
     private var map: MapLibreMap? = null
     private var activeDownload: OfflineRegion? = null
+    private var dlProgressBar: View? = null
+    private var dlStatusTxt: TextView? = null
     private var lastViewerPollMs = 0L
     private var lastViewerData: org.json.JSONObject? = null
     private var viewerErr: String? = null
@@ -75,7 +87,6 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences(RideService.PREFS, MODE_PRIVATE) }
 
     private fun isViewerMode() = prefs.getString(LiveSync.KEY_MODE, "rider") == "viewer"
-
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun rounded(fill: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0) =
@@ -85,374 +96,429 @@ class MainActivity : Activity() {
             if (strokeColor != 0 && strokeDp > 0) setStroke(dp(strokeDp), strokeColor)
         }
 
+    private fun topRounded(fill: Int, radiusDp: Int) =
+        GradientDrawable().apply {
+            setColor(fill)
+            val r = dp(radiusDp).toFloat()
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setStroke(dp(1), cLine)
+        }
+
     private val tick = object : Runnable {
         override fun run() {
             if (isViewerMode()) {
-                modeBadge.text = "  VIEWER  "
-                modeBadge.setTextColor(cCyan)
-                modeBadge.background = rounded(Color.parseColor("#2938BDF8"), 12, cCyan, 1)
-                rideRow.visibility = View.GONE
-                viewerStrip.visibility = View.VISIBLE
+                riderHud.visibility = View.GONE
+                viewerHud.visibility = View.VISIBLE
+                pill.text = "VIEWER · RIDING"
+                pill.setTextColor(cSky)
+                pill.background = rounded(cSkySoft, 20)
+                sosHeaderBtn.visibility = View.GONE
 
                 val now = System.currentTimeMillis()
                 if (now - lastViewerPollMs >= 5_000L) {
                     lastViewerPollMs = now
                     pollViewerState()
                 }
-                renderViewerCards()
-                ui.postDelayed(this, 1000)
-                return
+                renderViewer()
+            } else {
+                riderHud.visibility = View.VISIBLE
+                viewerHud.visibility = View.GONE
+                sosHeaderBtn.visibility = View.VISIBLE
+
+                val running = RideService.running
+                pill.text = when {
+                    !running -> "READY"
+                    RideService.gpsActive -> "● LIVE GPS"
+                    else -> "WAITING GPS"
+                }
+                pill.setTextColor(if (running && RideService.gpsActive) cEm else cT2)
+                pill.background = rounded(if (running && RideService.gpsActive) cEmSoft else cSur, 20)
+
+                val spd = RideService.speed
+                spdTxt.text = "%.0f".format(spd)
+                timeBadge.text = "${RideService.rideMs / 60_000L}m"
+
+                val lit = (spd / 80f * tickBars.size).toInt().coerceIn(0, tickBars.size)
+                for (i in tickBars.indices) {
+                    tickBars[i].background = rounded(if (i < lit) cAmb else cSur, 2)
+                }
+
+                val base = RideService.readDouble(prefs, "base", 0.0)
+                val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
+                val mileage = RideService.readDouble(prefs, "mileage", 0.0)
+                tripVal.text = "%.1f km".format(RideService.tripM / 1000.0)
+                odoVal.text = "%,.1f km".format(base + totalKm)
+                mileVal.text = if (mileage > 0.0) "%.1f km/l".format(mileage) else "— km/l"
+
+                rideCta.text = if (running) "Stop Ride" else "Start Ride"
+                if (running) {
+                    rideCta.setTextColor(cAmb)
+                    rideCta.background = rounded(cSur, 28, cAmb, 1)
+                } else {
+                    rideCta.setTextColor(Color.parseColor("#14100A"))
+                    rideCta.background = rounded(cAmb, 28)
+                }
             }
-
-            rideRow.visibility = View.VISIBLE
-            viewerStrip.visibility = View.GONE
-
-            val base = RideService.readDouble(prefs, "base", 0.0)
-            val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
-            val mileage = RideService.readDouble(prefs, "mileage", 0.0)
-            val odo = base + totalKm
-
-            when {
-                !RideService.running -> {
-                    modeBadge.text = "  READY  "
-                    modeBadge.setTextColor(cGold)
-                    modeBadge.background = rounded(cGoldSoft, 12, cGold, 1)
-                }
-                RideService.gpsActive -> {
-                    modeBadge.text = "  ● LIVE GPS  "
-                    modeBadge.setTextColor(cGreen)
-                    modeBadge.background = rounded(cGreenSoft, 12, cGreen, 1)
-                }
-                else -> {
-                    modeBadge.text = "  WAITING GPS  "
-                    modeBadge.setTextColor(cGold)
-                    modeBadge.background = rounded(cGoldSoft, 12, cGold, 1)
-                }
-            }
-
-            m1Label.text = "SPEED"
-            m1Value.text = "%.0f".format(RideService.speed)
-            m1Value.setTextColor(cText)
-            m1Unit.text = "km/h"
-
-            m2Label.text = "TRIP · ${RideService.rideMs / 60_000L}m"
-            m2Value.text = "%.2f".format(RideService.tripM / 1000.0)
-            m2Value.setTextColor(cGreen)
-            m2Unit.text = "km"
-
-            m3Label.text = "ODOMETER"
-            m3Value.text = "%.1f".format(odo)
-            m3Value.setTextColor(cGold)
-            m3Unit.text = "km"
-
-            m4Label.text = "MILEAGE"
-            m4Value.text = if (mileage > 0.0) "%.1f".format(mileage) else "—"
-            m4Value.setTextColor(cCyan)
-            m4Unit.text = "km/l"
-
-            startBtn.isEnabled = !RideService.running
-            startBtn.alpha = if (RideService.running) 0.45f else 1f
-            stopBtn.isEnabled = RideService.running
-            stopBtn.alpha = if (RideService.running) 1f else 0.45f
-
             ui.postDelayed(this, 1000)
         }
     }
 
-    private fun renderViewerCards() {
+    private fun renderViewer() {
         val data = lastViewerData
         if (data == null) {
-            m1Label.text = "STATUS"; m1Value.text = "—"; m1Unit.text = ""
-            m2Label.text = "TRIP"; m2Value.text = "—"; m2Unit.text = "km"
-            m3Label.text = "BATTERY"; m3Value.text = "—"; m3Unit.text = "%"
-            m4Label.text = "LAST SEEN"; m4Value.text = "—"; m4Unit.text = ""
-            viewerStrip.text = viewerErr ?: "Waiting for live ride data..."
-            viewerStrip.setTextColor(cSub)
+            vSpd.text = "—"
+            vTrip.text = "—"
+            vBat.text = "—"
+            vSeen.text = "—"
+            vFuel.text = "—"
+            vRest.text = "—"
+            vBanner.text = viewerErr ?: "Waiting for live ride data..."
+            vBanner.setTextColor(cT2)
+            vBanner.background = rounded(cSur, 16)
             return
         }
         val speed = data.optDouble("speed", 0.0)
         val tripKm = data.optDouble("tripKm", 0.0)
-        val status = data.optString("status", "unknown").uppercase()
         val bat = data.optInt("batteryPct", -1)
         val updatedAt = data.optLong("updatedAt", 0L)
         val agoSec = if (updatedAt > 0L) ((System.currentTimeMillis() - updatedAt) / 1000L).coerceAtLeast(0L) else -1L
 
-        m1Label.text = status
-        m1Value.text = "%.0f".format(speed)
-        m1Value.setTextColor(cText)
-        m1Unit.text = "km/h"
-
-        m2Label.text = "TRIP"
-        m2Value.text = "%.2f".format(tripKm)
-        m2Value.setTextColor(cGreen)
-        m2Unit.text = "km"
-
-        m3Label.text = "BATTERY"
-        m3Value.text = if (bat >= 0) "$bat" else "—"
-        m3Value.setTextColor(if (bat in 0..20) cDanger else cGold)
-        m3Unit.text = "%"
-
-        m4Label.text = "LAST SEEN"
-        m4Value.text = if (agoSec >= 0) {
-            if (agoSec < 60) "${agoSec}s" else "${agoSec / 60}m"
+        vSpd.text = "%.0f".format(speed)
+        vTrip.text = "%.1f".format(tripKm)
+        vBat.text = if (bat >= 0) "$bat%" else "—"
+        val lowBat = bat in 0..20
+        vBat.setTextColor(if (lowBat) cRed else cTx)
+        vBatCard.background = rounded(cSur, 18, if (lowBat) cRed else 0, if (lowBat) 1 else 0)
+        vSeen.text = if (agoSec >= 0) {
+            if (agoSec < 60) "${agoSec}s ago" else "${agoSec / 60}m ago"
         } else "—"
-        m4Value.setTextColor(cCyan)
-        m4Unit.text = "ago"
 
         val fuelObj = data.optJSONObject("lastFuelStop")
-        val fuelStr = if (fuelObj != null) "Fuel: ${formatAgo(fuelObj.optLong("ts"))} (%.1fL)".format(fuelObj.optDouble("litres")) else "Fuel: —"
+        vFuel.text = if (fuelObj != null) "${formatAgo(fuelObj.optLong("ts"))} · %.1fL".format(fuelObj.optDouble("litres")) else "—"
         val restObj = data.optJSONObject("lastRestStop")
-        val restStr = if (restObj != null) "Rest: ${formatAgo(restObj.optLong("ts"))}" else "Rest: —"
+        vRest.text = if (restObj != null) formatAgo(restObj.optLong("ts")) else "—"
 
-        val alertLine = when {
-            data.has("sosAlert") -> "\n⚠ SOS Alert: ${formatAgo(data.getJSONObject("sosAlert").optLong("ts"))}"
-            data.has("reachedSafely") -> "\n✓ Reached safely: ${formatAgo(data.getJSONObject("reachedSafely").optLong("ts"))}"
-            else -> ""
+        when {
+            data.has("sosAlert") -> {
+                vBanner.text = "⚠ SOS from rider (${formatAgo(data.getJSONObject("sosAlert").optLong("ts"))}). Call now."
+                vBanner.setTextColor(cRed)
+                vBanner.background = rounded(cRedSoft, 16)
+            }
+            data.has("reachedSafely") -> {
+                vBanner.text = "✓ Reached safely (${formatAgo(data.getJSONObject("reachedSafely").optLong("ts"))})"
+                vBanner.setTextColor(cEm)
+                vBanner.background = rounded(cEmSoft, 16)
+            }
+            else -> {
+                val st = data.optString("status", "riding").uppercase()
+                vBanner.text = "Live status: $st"
+                vBanner.setTextColor(cSky)
+                vBanner.background = rounded(cSkySoft, 16)
+            }
         }
-        viewerStrip.text = "$fuelStr   ·   $restStr$alertLine"
-        viewerStrip.setTextColor(if (data.has("sosAlert")) cDanger else cSub)
     }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = cBg
-        window.navigationBarColor = cTabBar
+        window.navigationBarColor = cDock
         MapLibre.getInstance(this)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(cBg)
-            fitsSystemWindows = true
+        try {
+            OfflineManager.getInstance(applicationContext).setOfflineMapboxTileCountLimit(100_000L)
+        } catch (_: Exception) {
         }
 
-        // 1. Header Bar
+        val root = FrameLayout(this).apply { setBackgroundColor(cBg) }
+
+        // 1. Full-bleed Map
+        mapView = MapView(this)
+        root.addView(mapView, FrameLayout.LayoutParams(-1, -1))
+
+        // 2. Floating Glass Pill Header
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(10))
+            background = rounded(cGlass, 27, cLine, 1)
+            setPadding(dp(18), 0, dp(8), 0)
         }
-        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val titleRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val titleText = TextView(this).apply {
+        val brand = TextView(this).apply {
             text = "RideMate"
-            textSize = 22f
+            textSize = 17f
             typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            setTextColor(cText)
+            setTextColor(cTx)
         }
-        modeBadge = TextView(this).apply {
-            text = "  READY  "
-            textSize = 10f
+        pill = TextView(this).apply {
+            text = "READY"
+            textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(cGold)
-            background = rounded(cGoldSoft, 12, cGold, 1)
-            setPadding(dp(6), dp(3), dp(6), dp(3))
+            setTextColor(cT2)
+            background = rounded(cSur, 20)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
         }
-        titleRow.addView(titleText)
-        titleRow.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
-        titleRow.addView(modeBadge)
-        titleCol.addView(titleRow)
-        header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
-
-        val sosBtn = Button(this).apply {
+        sosHeaderBtn = Button(this).apply {
             text = "SOS"
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = rounded(cDanger, 18)
+            background = rounded(cRed, 20)
             minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-            setPadding(dp(14), dp(7), dp(14), dp(7))
-            setOnClickListener { sendSos() }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { confirmSos() }
         }
-        val moreBtn = Button(this).apply {
-            text = "⋯"
+        val menuBtn = Button(this).apply {
+            text = "☰"
             textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(cText)
-            background = rounded(cCardAlt, 18, cBorder, 1)
+            setTextColor(cTx)
+            background = null
             minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-            setOnClickListener { showMoreMenu() }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener { openSettings() }
         }
-        header.addView(sosBtn)
-        header.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
-        header.addView(moreBtn)
-        root.addView(header)
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(pill)
+        header.addView(View(this), LinearLayout.LayoutParams(dp(6), 1))
+        header.addView(sosHeaderBtn)
+        header.addView(menuBtn)
+        val headerLp = FrameLayout.LayoutParams(-1, dp(54)).apply {
+            gravity = Gravity.TOP
+            setMargins(dp(14), dp(42), dp(14), 0)
+        }
+        root.addView(header, headerLp)
 
-        // 2. Status Banner (only shown during offline download)
-        statusBanner = TextView(this).apply {
+        // Floating toast pill
+        toastView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(cTx)
+            gravity = Gravity.CENTER
+            background = rounded(cGlass, 16, cLine, 1)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            visibility = View.GONE
+        }
+        val toastLp = FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.TOP
+            setMargins(dp(30), dp(104), dp(30), 0)
+        }
+        root.addView(toastView, toastLp)
+
+        // Floating download status pill
+        statusBar = TextView(this).apply {
             textSize = 12f
-            setTextColor(cGold)
-            background = rounded(cCardAlt, 12, cGold, 1)
+            setTextColor(cAmb)
+            gravity = Gravity.CENTER
+            background = rounded(cGlass, 16, cAmb, 1)
             setPadding(dp(14), dp(8), dp(14), dp(8))
             visibility = View.GONE
         }
-        val bannerWrap = LinearLayout(this).apply {
-            setPadding(dp(16), 0, dp(16), dp(8))
-            addView(statusBanner, LinearLayout.LayoutParams(-1, -2))
+        val statusLp = FrameLayout.LayoutParams(-1, -2).apply {
+            gravity = Gravity.TOP
+            setMargins(dp(24), dp(104), dp(24), 0)
         }
-        root.addView(bannerWrap)
+        root.addView(statusBar, statusLp)
 
-        // 3. Map Card (rounded border frame) — airy, dominates upper screen
-        val mapCard = FrameLayout(this).apply {
-            background = rounded(cCard, 20, cBorder, 1)
-            clipToOutline = true
-            setPadding(dp(1), dp(1), dp(1), dp(1))
+        // 3. Rider Mode Bottom Sheet HUD
+        riderHud = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = topRounded(cCard, 26)
         }
-        mapView = MapView(this)
-        mapCard.addView(mapView, FrameLayout.LayoutParams(-1, -1))
-        val mapWrap = LinearLayout(this).apply {
-            setPadding(dp(12), 0, dp(12), dp(8))
-            addView(mapCard, LinearLayout.LayoutParams(-1, -1))
-        }
-        root.addView(mapWrap, LinearLayout.LayoutParams(-1, 0, 1.45f))
-
-        // 4. Viewer Mode Info Strip (Fuel / Rest / Alerts)
-        viewerStrip = TextView(this).apply {
-            textSize = 12f
-            setTextColor(cSub)
-            gravity = Gravity.CENTER
-            background = rounded(cCard, 12, cBorder, 1)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            visibility = View.GONE
-        }
-        val stripWrap = LinearLayout(this).apply {
-            setPadding(dp(16), 0, dp(16), dp(8))
-            addView(viewerStrip, LinearLayout.LayoutParams(-1, -2))
-        }
-        root.addView(stripWrap)
-
-        // 5. 2x2 Telemetry Metric Cards (Gaddi style)
-        fun makeCard(): Triple<LinearLayout, TextView, Pair<TextView, TextView>> {
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = rounded(cCard, 16, cBorder, 1)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-            }
-            val label = TextView(this).apply {
-                textSize = 10f
-                typeface = Typeface.DEFAULT_BOLD
-                setTextColor(cMuted)
-                letterSpacing = 0.08f
-            }
-            val valRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.BOTTOM
-            }
-            val value = TextView(this).apply {
-                text = "0"
-                textSize = 24f
-                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-                setTextColor(cText)
-            }
-            val unit = TextView(this).apply {
-                textSize = 11f
-                setTextColor(cSub)
-                setPadding(dp(5), 0, 0, dp(3))
-            }
-            valRow.addView(value)
-            valRow.addView(unit)
-            card.addView(label)
-            card.addView(valRow)
-            return Triple(card, label, Pair(value, unit))
-        }
-
-        val (c1, l1, vu1) = makeCard(); m1Label = l1; m1Value = vu1.first; m1Unit = vu1.second
-        val (c2, l2, vu2) = makeCard(); m2Label = l2; m2Value = vu2.first; m2Unit = vu2.second
-        val (c3, l3, vu3) = makeCard(); m3Label = l3; m3Value = vu3.first; m3Unit = vu3.second
-        val (c4, l4, vu4) = makeCard(); m4Label = l4; m4Value = vu4.first; m4Unit = vu4.second
-
-        val gRow1 = LinearLayout(this).apply {
-            setPadding(dp(16), 0, dp(16), dp(8))
-            addView(c1, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
-            addView(c2, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        val gRow2 = LinearLayout(this).apply {
-            setPadding(dp(16), 0, dp(16), dp(10))
-            addView(c3, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(8), 1))
-            addView(c4, LinearLayout.LayoutParams(0, -2, 1f))
-        }
-        root.addView(gRow1)
-        root.addView(gRow2)
-
-        // 6. Primary Start / Stop Action Row
-        rideRow = LinearLayout(this).apply {
-            setPadding(dp(16), 0, dp(16), dp(10))
-        }
-        startBtn = Button(this).apply {
-            text = "▶  Start Ride"
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            isAllCaps = false
-            setTextColor(Color.parseColor("#0D0E11"))
-            background = rounded(cGold, 14)
-            setPadding(0, dp(11), 0, dp(11))
-            setOnClickListener { startRide() }
-        }
-        stopBtn = Button(this).apply {
-            text = "■  Stop"
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            isAllCaps = false
-            setTextColor(cText)
-            background = rounded(cCardAlt, 14, cBorder, 1)
-            setPadding(0, dp(11), 0, dp(11))
-            setOnClickListener { stopRide() }
-        }
-        rideRow.addView(startBtn, LinearLayout.LayoutParams(0, -2, 1.4f))
-        rideRow.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
-        rideRow.addView(stopBtn, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(rideRow)
-
-        // 7. Bottom Dock Bar (Gaddi style tab bar)
-        val divider = View(this).apply { setBackgroundColor(cBorder) }
-        root.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
-
-        val dock = LinearLayout(this).apply {
+        // Speed row
+        val spdRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(cTabBar)
-            setPadding(dp(6), dp(6), dp(6), dp(8))
+            gravity = Gravity.BOTTOM
+            setPadding(dp(22), dp(18), dp(22), 0)
         }
-        fun dockItem(icon: String, label: String, action: () -> Unit) {
+        spdTxt = TextView(this).apply {
+            text = "0"
+            textSize = 72f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(cTx)
+            includeFontPadding = false
+        }
+        val kmhLbl = TextView(this).apply {
+            text = "km/h"
+            textSize = 15f
+            setTextColor(cT2)
+            setPadding(dp(6), 0, 0, dp(10))
+        }
+        timeBadge = TextView(this).apply {
+            text = "0m"
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cEm)
+            background = rounded(cEmSoft, 16)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+        }
+        spdRow.addView(spdTxt)
+        spdRow.addView(kmhLbl, LinearLayout.LayoutParams(0, -2, 1f))
+        spdRow.addView(timeBadge)
+        riderHud.addView(spdRow)
+
+        // 32-tick Amber Gold speed gauge
+        val ticksRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(22), dp(10), dp(22), 0)
+        }
+        for (i in 0 until 32) {
+            val bar = View(this).apply { background = rounded(cSur, 2) }
+            tickBars.add(bar)
+            ticksRow.addView(bar, LinearLayout.LayoutParams(0, dp(11), 1f).apply {
+                if (i < 31) rightMargin = dp(3)
+            })
+        }
+        riderHud.addView(ticksRow)
+
+        // 3-column stats row
+        val statsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+        }
+        fun statCol(label: String, color: Int, divider: Boolean): TextView {
+            if (divider) {
+                statsRow.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(dp(1), dp(36)).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                })
+            }
             val col = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-                setOnClickListener { action() }
             }
-            val ic = TextView(this).apply {
-                text = icon
-                textSize = 16f
-                gravity = Gravity.CENTER
-            }
-            val tx = TextView(this).apply {
-                text = label
-                textSize = 10f
+            val v = TextView(this).apply {
+                text = "0"
+                textSize = 17f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(cSub)
+                setTextColor(color)
                 gravity = Gravity.CENTER
             }
-            col.addView(ic)
-            col.addView(tx)
+            val l = TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTextColor(cT3)
+                gravity = Gravity.CENTER
+            }
+            col.addView(v); col.addView(l)
+            statsRow.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+            return v
+        }
+        tripVal = statCol("Trip", cTx, false)
+        odoVal = statCol("Odometer", cTx, true)
+        mileVal = statCol("Mileage", cSky, true)
+        riderHud.addView(statsRow)
+
+        // Full-width CTA pill
+        rideCta = Button(this).apply {
+            text = "Start Ride"
+            textSize = 17f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            setTextColor(Color.parseColor("#14100A"))
+            background = rounded(cAmb, 28)
+            setOnClickListener { if (RideService.running) stopRide() else startRide() }
+        }
+        riderHud.addView(rideCta, LinearLayout.LayoutParams(-1, dp(54)).apply {
+            setMargins(dp(16), 0, dp(16), dp(12))
+        })
+
+        // Bottom dock
+        riderHud.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(-1, dp(1)))
+        val dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(cDock)
+            setPadding(dp(4), dp(8), dp(4), dp(14))
+        }
+        fun dockBtn(icon: String, label: String, onClick: () -> Unit) {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(2), dp(4), dp(2), dp(4))
+                setOnClickListener { onClick() }
+            }
+            col.addView(TextView(this).apply { text = icon; textSize = 17f; setTextColor(cT2); gravity = Gravity.CENTER })
+            col.addView(TextView(this).apply { text = label; textSize = 11f; setTextColor(cT2); gravity = Gravity.CENTER })
             dock.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        dockItem("↓", "Save Map") { saveMap() }
-        dockItem("◫", "Maps") { manageMaps() }
-        dockItem("⛽", "Petrol") { ask("Litres filled (full tank)") { fuel(it) } }
-        dockItem("☰", "History") { showHistory() }
-        dockItem("⚙", "Settings") { showMoreMenu() }
-        root.addView(dock)
+        dockBtn("↓", "Save Map") { showSaveMapDialog() }
+        dockBtn("◫", "Maps") { manageMaps() }
+        dockBtn("⛽", "Petrol") { ask("Litres filled (full tank)") { fuel(it) } }
+        dockBtn("☰", "History") { showHistory() }
+        dockBtn("⚙", "Settings") { openSettings() }
+        riderHud.addView(dock)
+        root.addView(riderHud, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.BOTTOM })
 
-        // Raise MapLibre offline tile limit so large 500 sq km regions download cleanly
-        try {
-            OfflineManager.getInstance(applicationContext).setOfflineMapboxTileCountLimit(100_000L)
-        } catch (_: Exception) {
+        // 4. Viewer Mode (Mom's Phone) Bottom Sheet HUD
+        viewerHud = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = topRounded(cCard, 26)
+            setPadding(dp(16), dp(16), dp(16), dp(20))
+            visibility = View.GONE
         }
+        fun makeVCard(label: String): Pair<LinearLayout, TextView> {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(cSur, 18)
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            }
+            card.addView(TextView(this).apply { text = label; textSize = 12f; setTextColor(cT3) })
+            val v = TextView(this).apply { text = "—"; textSize = 26f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx) }
+            card.addView(v)
+            return Pair(card, v)
+        }
+        val (vc1, vv1) = makeVCard("Speed (km/h)"); vSpd = vv1
+        val (vc2, vv2) = makeVCard("Trip (km)"); vTrip = vv2
+        val (vc3, vv3) = makeVCard("Phone battery"); vBatCard = vc3; vBat = vv3
+        val (vc4, vv4) = makeVCard("Last seen"); vSeen = vv4
+        val vr1 = LinearLayout(this).apply {
+            addView(vc1, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(10), 1))
+            addView(vc2, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val vr2 = LinearLayout(this).apply {
+            setPadding(0, dp(10), 0, dp(10))
+            addView(vc3, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this@MainActivity), LinearLayout.LayoutParams(dp(10), 1))
+            addView(vc4, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        viewerHud.addView(vr1); viewerHud.addView(vr2)
+
+        val stopBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0, 18, cLine, 1)
+            setPadding(dp(16), dp(4), dp(16), dp(4))
+        }
+        fun stopRow(lbl: String): TextView {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(12))
+            }
+            r.addView(TextView(this).apply { text = lbl; textSize = 14f; setTextColor(cT2) }, LinearLayout.LayoutParams(0, -2, 1f))
+            val v = TextView(this).apply { text = "—"; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(cTx) }
+            r.addView(v)
+            stopBox.addView(r)
+            return v
+        }
+        vFuel = stopRow("Last fuel stop")
+        stopBox.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(-1, dp(1)))
+        vRest = stopRow("Last rest stop")
+        viewerHud.addView(stopBox)
+
+        vBanner = TextView(this).apply {
+            text = "Waiting for live ride data..."
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cEm)
+            background = rounded(cEmSoft, 16)
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+        }
+        viewerHud.addView(vBanner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        root.addView(viewerHud, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.BOTTOM })
+
+        // 5. Full-screen Settings Overlay (matching ridemate.html grouped cards)
+        settingsOverlay = ScrollView(this).apply {
+            setBackgroundColor(cBg)
+            visibility = View.GONE
+        }
+        root.addView(settingsOverlay, FrameLayout.LayoutParams(-1, -1))
+
         setContentView(root)
         mapView.onCreate(b)
         mapView.getMapAsync { m ->
@@ -463,424 +529,176 @@ class MainActivity : Activity() {
         requestRequiredPermissions()
     }
 
-    private fun requestRequiredPermissions() {
-        val perms = mutableListOf(
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        val missing = perms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
-    }
-
-    private fun hasFineLocation() =
-        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-
-    private fun isLocationEnabled(): Boolean {
-        val lm = getSystemService(LocationManager::class.java)
-        return lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-    }
-
-    private fun showMe(style: Style) {
-        val m = map ?: return
-        if (!hasFineLocation() || isViewerMode()) return
-        try {
-            m.locationComponent.activateLocationComponent(
-                LocationComponentActivationOptions.builder(this, style).build()
-            )
-            m.locationComponent.isLocationComponentEnabled = true
-            m.locationComponent.cameraMode = CameraMode.TRACKING
-        } catch (_: SecurityException) {
-        }
-    }
-
-    override fun onRequestPermissionsResult(c: Int, p: Array<out String>, r: IntArray) {
-        map?.style?.let { showMe(it) }
-    }
-
-    private fun startRide() {
-        if (!hasFineLocation()) {
-            toast("Allow precise location in phone settings")
-            requestRequiredPermissions()
-            return
-        }
-        if (!isLocationEnabled()) {
-            AlertDialog.Builder(this)
-                .setTitle("Turn on Location")
-                .setMessage("GPS is off. Enable Location services to track your ride.")
-                .setPositiveButton("Open Settings") { _, _ ->
-                    startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-            return
-        }
-        val intent = Intent(this, RideService::class.java).apply { action = RideService.ACTION_START }
-        startForegroundService(intent)
-        startBtn.isEnabled = false
-        stopBtn.isEnabled = true
-    }
-
-    private fun stopRide() {
-        val intent = Intent(this, RideService::class.java).apply { action = RideService.ACTION_STOP }
-        startService(intent)
-        stopBtn.isEnabled = false
-        startBtn.isEnabled = true
-    }
-
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-
-    private fun setStatus(msg: String?) {
-        ui.post {
-            if (msg.isNullOrEmpty()) {
-                statusBanner.visibility = View.GONE
-            } else {
-                statusBanner.text = msg
-                statusBanner.visibility = View.VISIBLE
-            }
-        }
-    }
-
-    private fun ask(title: String, done: (Double) -> Unit) {
-        val e = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        }
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setView(e)
-            .setPositiveButton("OK") { _, _ ->
-                val v = e.text.toString().toDoubleOrNull()
-                if (v == null || v <= 0.0) toast("Enter a valid positive number")
-                else done(v)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
-    private fun setOdometer(readingKm: Double) {
-        val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
-        val edit = prefs.edit()
-        RideService.writeDouble(edit, "base", readingKm - totalKm)
-        edit.apply()
-        toast("Odometer set to %.1f km".format(readingKm))
-    }
-
-    private fun fuel(litres: Double) {
-        val base = RideService.readDouble(prefs, "base", 0.0)
-        val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
-        val lastFill = RideService.readDouble(prefs, "lastFill", -1.0)
-        val edit = prefs.edit()
-        RideService.writeDouble(edit, "lastFill", totalKm)
-        if (lastFill >= 0.0 && totalKm > lastFill) {
-            val mileage = (totalKm - lastFill) / litres
-            RideService.writeDouble(edit, "mileage", mileage)
-            edit.apply()
-            RideStore.addFuel(prefs, base + totalKm, litres, mileage)
-            LiveSync.enqueueEvent(prefs, "fuel", org.json.JSONObject().apply {
-                put("ts", System.currentTimeMillis())
-                put("odo", base + totalKm)
-                put("litres", litres)
-                put("lat", RideService.lastLat)
-                put("lng", RideService.lastLng)
-            })
-            toast("Mileage updated: %.1f km/l".format(mileage))
-        } else {
-            edit.apply()
-            RideStore.addFuel(prefs, base + totalKm, litres, null)
-            LiveSync.enqueueEvent(prefs, "fuel", org.json.JSONObject().apply {
-                put("ts", System.currentTimeMillis())
-                put("odo", base + totalKm)
-                put("litres", litres)
-                put("lat", RideService.lastLat)
-                put("lng", RideService.lastLng)
-            })
-            toast("Saved first fill. Mileage appears from the second full tank.")
-        }
-    }
-
-    private fun showMoreMenu() {
-        val modeLabel = if (isViewerMode()) "Switch to Rider Mode" else "Switch to Viewer Mode (Mom)"
-        val items = arrayOf(
-            modeLabel,
-            "Family sync setup (Firebase & code)",
-            "Set odometer reading",
-            "Reached safely (send alert)",
-            "Set Home spot (auto arrival alert)",
-            "Service reminder",
-            "Battery optimization",
-            "Reset trip",
-            "Export CSV (rides & fuel)"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("Settings")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> toggleMode()
-                    1 -> showFamilySetup()
-                    2 -> ask("Scooter odometer now (km)") { setOdometer(it) }
-                    3 -> sendReachedSafely()
-                    4 -> saveHomeSpot()
-                    5 -> setServiceReminder()
-                    6 -> promptBatteryOptimization()
-                    7 -> resetTrip()
-                    8 -> exportCsv()
-                }
-            }
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun toggleMode() {
-        val next = if (isViewerMode()) "rider" else "viewer"
-        prefs.edit().putString(LiveSync.KEY_MODE, next).apply()
-        lastViewerPollMs = 0L
-        toast(if (next == "viewer") "Viewer Mode enabled" else "Rider Mode enabled")
-    }
-
-    private fun showFamilySetup() {
-        val layout = LinearLayout(this).apply {
+    private fun openSettings() {
+        val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(4))
+            setPadding(dp(14), dp(42), dp(14), dp(30))
         }
-        val urlInput = EditText(this).apply {
-            hint = "Firebase RTDB URL"
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), dp(12))
+        }
+        val back = Button(this).apply {
+            text = "‹ Back"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            setTextColor(cAmb)
+            background = null
+            setOnClickListener { settingsOverlay.visibility = View.GONE }
+        }
+        val ttl = TextView(this).apply {
+            text = "Settings"
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cTx)
+            gravity = Gravity.CENTER
+        }
+        hdr.addView(back)
+        hdr.addView(ttl, LinearLayout.LayoutParams(0, -2, 1f))
+        hdr.addView(View(this), LinearLayout.LayoutParams(dp(64), 1))
+        wrap.addView(hdr)
+
+        fun sectionHeader(t: String) {
+            wrap.addView(TextView(this).apply {
+                text = t
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(cT2)
+                setPadding(dp(6), dp(16), dp(6), dp(8))
+            })
+        }
+        fun groupCard(vararg rows: View) {
+            val g = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(cCard, 18, cLine, 1)
+                setPadding(dp(14), dp(2), dp(14), dp(2))
+            }
+            rows.forEachIndexed { idx, v ->
+                if (idx > 0) g.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(-1, dp(1)))
+                g.addView(v)
+            }
+            wrap.addView(g)
+        }
+        fun settingRow(title: String, sub: String? = null, btnLabel: String, onClick: () -> Unit): LinearLayout {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(12))
+            }
+            val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            left.addView(TextView(this).apply { text = title; textSize = 14f; setTextColor(cTx) })
+            if (!sub.isNullOrEmpty()) left.addView(TextView(this).apply { text = sub; textSize = 12f; setTextColor(cT3) })
+            val act = Button(this).apply {
+                text = btnLabel
+                textSize = 13f
+                typeface = Typeface.DEFAULT_BOLD
+                isAllCaps = false
+                setTextColor(cAmb)
+                background = null
+                setOnClickListener { onClick() }
+            }
+            r.addView(left, LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(act)
+            return r
+        }
+
+        sectionHeader("Mode")
+        groupCard(
+            settingRow(
+                if (isViewerMode()) "Viewer mode (ON)" else "Viewer mode (OFF)",
+                "Off means Rider mode",
+                if (isViewerMode()) "Switch to Rider" else "Switch to Viewer"
+            ) {
+                toggleMode()
+                openSettings()
+            }
+        )
+
+        sectionHeader("Family live sync")
+        val urlIn = EditText(this).apply {
+            hint = "Firebase URL"
             setText(prefs.getString(LiveSync.KEY_DB_URL, LiveSync.DEFAULT_DB_URL))
+            setTextColor(cTx); setHintTextColor(cT3); textSize = 13f
+            background = rounded(cSur, 9); setPadding(dp(10), dp(8), dp(10), dp(8))
         }
-        val codeInput = EditText(this).apply {
-            hint = "Secret Ride Code (e.g. mom-2026)"
+        val codeIn = EditText(this).apply {
+            hint = "Ride code (e.g. naman-2026)"
             setText(prefs.getString(LiveSync.KEY_RIDE_CODE, ""))
+            setTextColor(cTx); setHintTextColor(cT3); textSize = 13f
+            background = rounded(cSur, 9); setPadding(dp(10), dp(8), dp(10), dp(8))
         }
-        val phoneInput = EditText(this).apply {
-            hint = "Mom's phone for WhatsApp SOS (+91...)"
+        val phoneIn = EditText(this).apply {
+            hint = "Mom's phone (+91...)"
             inputType = InputType.TYPE_CLASS_PHONE
             setText(prefs.getString(LiveSync.KEY_MOM_PHONE, ""))
+            setTextColor(cTx); setHintTextColor(cT3); textSize = 13f
+            background = rounded(cSur, 9); setPadding(dp(10), dp(8), dp(10), dp(8))
         }
-        layout.addView(urlInput)
-        layout.addView(codeInput)
-        layout.addView(phoneInput)
+        val syncBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(10), 0, dp(10))
+            addView(urlIn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            addView(codeIn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            addView(phoneIn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            addView(Button(this@MainActivity).apply {
+                text = "Save sync settings"
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD; isAllCaps = false
+                setTextColor(Color.parseColor("#14100A")); background = rounded(cAmb, 20)
+                setOnClickListener {
+                    prefs.edit()
+                        .putString(LiveSync.KEY_DB_URL, LiveSync.normalizeUrl(urlIn.text.toString()))
+                        .putString(LiveSync.KEY_RIDE_CODE, codeIn.text.toString().trim())
+                        .putString(LiveSync.KEY_MOM_PHONE, phoneIn.text.toString().trim())
+                        .apply()
+                    lastViewerPollMs = 0L
+                    toast("Family sync settings saved")
+                }
+            }, LinearLayout.LayoutParams(-1, dp(42)))
+        }
+        groupCard(syncBox)
+
+        sectionHeader("Scooter")
+        groupCard(
+            settingRow("Set odometer", "Calibrate scooter reading (km)", "Set") { ask("Scooter odometer now (km)") { setOdometer(it) } },
+            settingRow("Service reminder", "Alert by odometer interval (km)", "Set") { setServiceReminder() },
+            settingRow("Reset trip", "Clear current trip & timer", "Reset") { resetTrip() }
+        )
+
+        sectionHeader("Safety")
+        groupCard(
+            settingRow("Set home spot", "Auto arrival alert within 150m", "Use current") { saveHomeSpot() },
+            settingRow("Reached safely", "Send alert to Mom now", "Send") { sendReachedSafely() },
+            settingRow("Battery optimization", "Allow GPS in background", "Allow") { promptBatteryOptimization() }
+        )
+
+        sectionHeader("Data")
+        groupCard(
+            settingRow("Ride & fuel data", "Share as CSV file", "Export CSV") { exportCsv() }
+        )
+
+        settingsOverlay.removeAllViews()
+        settingsOverlay.addView(wrap)
+        settingsOverlay.visibility = View.VISIBLE
+    }
+
+    private fun confirmSos() {
         AlertDialog.Builder(this)
-            .setTitle("Family Live Sync")
-            .setView(layout)
-            .setPositiveButton("Save") { _, _ ->
-                prefs.edit()
-                    .putString(LiveSync.KEY_DB_URL, LiveSync.normalizeUrl(urlInput.text.toString()))
-                    .putString(LiveSync.KEY_RIDE_CODE, codeInput.text.toString().trim())
-                    .putString(LiveSync.KEY_MOM_PHONE, phoneInput.text.toString().trim())
-                    .apply()
-                lastViewerPollMs = 0L
-                toast("Family sync settings saved")
-            }
+            .setTitle("Send SOS?")
+            .setMessage("Your live GPS location goes to Mom's phone.")
+            .setPositiveButton("Send SOS") { _, _ -> sendSos() }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun saveHomeSpot() {
-        if (!RideService.hasFix) {
-            toast("Start a ride briefly so GPS gets your Home location first")
-            return
-        }
-        val edit = prefs.edit()
-        RideService.writeDouble(edit, LiveSync.KEY_HOME_LAT, RideService.lastLat)
-        RideService.writeDouble(edit, LiveSync.KEY_HOME_LNG, RideService.lastLng)
-        edit.apply()
-        toast("Home spot saved (%.4f, %.4f)".format(RideService.lastLat, RideService.lastLng))
-    }
-
-    private fun sendReachedSafely() {
-        LiveSync.enqueueEvent(prefs, "reached", org.json.JSONObject().apply {
-            put("ts", System.currentTimeMillis())
-            put("lat", RideService.lastLat)
-            put("lng", RideService.lastLng)
-            put("auto", false)
-        })
-        toast("Reached safely alert sent")
-    }
-
-    private fun sendSos() {
-        val lat = RideService.lastLat
-        val lng = RideService.lastLng
-        val mapsLink = if (RideService.hasFix) "https://maps.google.com/?q=$lat,$lng" else "Location unavailable"
-        LiveSync.enqueueEvent(prefs, "sos", org.json.JSONObject().apply {
-            put("ts", System.currentTimeMillis())
-            put("lat", lat)
-            put("lng", lng)
-            put("batteryPct", LiveSync.getBatteryPct(this@MainActivity))
-        })
-        val msg = "SOS from RideMate! I need help. My location: $mapsLink"
-        val phone = (prefs.getString(LiveSync.KEY_MOM_PHONE, "") ?: "").replace(Regex("[^0-9+]"), "")
-        if (phone.isNotEmpty()) {
-            try {
-                val waUrl = "https://wa.me/$phone?text=${android.net.Uri.encode(msg)}"
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(waUrl)))
-                return
-            } catch (_: Exception) {
-            }
-        }
-        val share = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, msg)
-        }
-        startActivity(Intent.createChooser(share, "Send SOS"))
-    }
-
-    private fun pollViewerState() {
-        LiveSync.fetchRideState(prefs) { data, err ->
-            ui.post {
-                lastViewerData = data
-                viewerErr = err
-                if (data != null) {
-                    val lat = data.optDouble("lat", 0.0)
-                    val lng = data.optDouble("lng", 0.0)
-                    if (lat != 0.0 || lng != 0.0) {
-                        map?.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lng)).zoom(15.0).build()
-                    }
-                }
-                renderViewerCards()
-            }
-        }
-    }
-
-    private fun formatAgo(ts: Long): String {
-        if (ts <= 0L) return "—"
-        val min = ((System.currentTimeMillis() - ts) / 60_000L).coerceAtLeast(0L)
-        return when {
-            min < 1 -> "just now"
-            min < 60 -> "${min}m ago"
-            else -> "${min / 60}h ${min % 60}m ago"
-        }
-    }
-
-    private fun showHistory() {
-        val msg = RideStore.formatRideHistory(prefs)
-        val view = ScrollView(this).apply {
-            addView(TextView(this@MainActivity).apply {
-                text = msg
-                textSize = 14f
-                setPadding(dp(20), dp(14), dp(20), dp(14))
-            })
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Ride history")
-            .setView(view)
-            .setPositiveButton("OK", null)
-            .setNeutralButton("Export CSV") { _, _ -> exportCsv() }
-            .show()
-    }
-
-    private fun manageMaps() {
-        try {
-            OfflineManager.getInstance(applicationContext).listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
-            override fun onList(offlineRegions: Array<OfflineRegion>?) {
-                val list = offlineRegions ?: emptyArray()
-                if (list.isEmpty()) {
-                    ui.post { toast("No saved offline maps yet") }
-                    return
-                }
-                val labels = Array(list.size) { i ->
-                    val def = list[i].definition as? OfflineTilePyramidRegionDefinition
-                    val b = def?.bounds
-                    if (b != null) {
-                        "Map #${i + 1} (%.2f,%.2f – %.2f,%.2f)".format(
-                            b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast
-                        )
-                    } else "Map #${i + 1}"
-                }
-                ui.post {
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Saved offline maps (tap to delete)")
-                        .setItems(labels) { _, idx ->
-                            list[idx].delete(object : OfflineRegion.OfflineRegionDeleteCallback {
-                                override fun onDelete() { ui.post { toast("Deleted ${labels[idx]}") } }
-                                override fun onError(error: String) { ui.post { toast("Delete failed: $error") } }
-                            })
-                        }
-                        .setNegativeButton("Close", null)
-                        .show()
-                }
-            }
-
-            override fun onError(error: String) {
-                ui.post { toast("Could not list maps: $error") }
-            }
-        })
-        } catch (e: Exception) {
-            toast("Offline maps unavailable: ${e.message}")
-        }
-    }
-
-    private fun setServiceReminder() {
-        val currentTarget = RideService.readDouble(prefs, RideStore.KEY_SERVICE_TARGET, 0.0)
-        val odo = RideService.readDouble(prefs, "base", 0.0) + RideService.readDouble(prefs, "totalKm", 0.0)
-        val hint = if (currentTarget > 0.0) "Next service at %.0f km".format(currentTarget)
-        else "Interval from current odo (default %.0f km)".format(RideStore.DEFAULT_SERVICE_INTERVAL)
-        ask("Service reminder — $hint (enter interval km)") { intervalKm ->
-            val nextTarget = odo + intervalKm
-            val edit = prefs.edit()
-            RideService.writeDouble(edit, RideStore.KEY_SERVICE_INTERVAL, intervalKm)
-            RideService.writeDouble(edit, RideStore.KEY_SERVICE_TARGET, nextTarget)
-            RideService.writeDouble(edit, RideStore.KEY_SERVICE_ALERTED, -1.0)
-            edit.apply()
-            toast("Service reminder set for odo %.0f km".format(nextTarget))
-        }
-    }
-
-    private fun promptBatteryOptimization() {
-        val pm = getSystemService(PowerManager::class.java)
-        if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            toast("RideMate is already exempt from battery optimization")
-            return
-        }
-        try {
-            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = android.net.Uri.parse("package:$packageName")
-            })
-        } catch (_: Exception) {
-            try {
-                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            } catch (_: Exception) {
-                toast("Open Settings > Battery to exempt RideMate")
-            }
-        }
-    }
-
-    private fun resetTrip() {
-        val intent = Intent(this, RideService::class.java).apply { action = RideService.ACTION_RESET_TRIP }
-        if (RideService.running) {
-            startService(intent)
-        } else {
-            RideService.tripM = 0.0
-            RideService.rideMs = 0L
-            prefs.edit()
-                .putLong("tripM_bits", 0L)
-                .putLong("rideMs", 0L)
-                .putLong("sinceBreakMs", 0L)
-                .apply()
-        }
-        toast("Trip reset")
-    }
-
-    private fun exportCsv() {
-        val csv = RideStore.buildCsv(prefs)
-        val file = try { RideStore.saveCsvToFile(this, csv) } catch (_: Exception) { null }
-        val share = Intent(Intent.ACTION_SEND).apply {
-            type = "text/csv"
-            putExtra(Intent.EXTRA_SUBJECT, "RideMate Export")
-            putExtra(Intent.EXTRA_TEXT, csv)
-        }
-        startActivity(Intent.createChooser(share, "Export RideMate CSV"))
-        if (file != null) toast("Saved copy: ${file.name}")
-    }
-
-    private fun saveMap() {
+    private fun showSaveMapDialog() {
         val existing = activeDownload
         if (existing != null) {
-            try {
-                existing.setDownloadState(OfflineRegion.STATE_INACTIVE)
-            } catch (_: Exception) {
-            }
+            try { existing.setDownloadState(OfflineRegion.STATE_INACTIVE) } catch (_: Exception) {}
             activeDownload = null
-            setStatus("Offline map download cancelled")
+            setStatus(null)
+            toast("Download cancelled")
             return
         }
         val m = map
@@ -893,15 +711,14 @@ class MainActivity : Activity() {
             "Save current visible area (zoom 10–14)"
         )
         AlertDialog.Builder(this)
-            .setTitle("Save Offline Map")
+            .setTitle("Save offline map")
             .setItems(options) { _, which ->
                 if (which == 0) {
                     val center = m.cameraPosition.target ?: return@setItems
-                    // ~22.4 km x 22.4 km = ~500 sq km
                     val halfLat = 0.101
                     val cosLat = Math.cos(Math.toRadians(center.latitude)).coerceAtLeast(0.2)
                     val halfLng = 0.101 / cosLat
-                    val bounds = org.maplibre.android.geometry.LatLngBounds.Builder()
+                    val bounds = LatLngBounds.Builder()
                         .include(LatLng(center.latitude + halfLat, center.longitude + halfLng))
                         .include(LatLng(center.latitude - halfLat, center.longitude - halfLng))
                         .build()
@@ -914,7 +731,7 @@ class MainActivity : Activity() {
                     }
                     val bounds = try { m.projection.visibleRegion.latLngBounds } catch (_: Exception) { null }
                     if (bounds == null || bounds.latitudeNorth <= bounds.latitudeSouth || bounds.longitudeEast <= bounds.longitudeWest) {
-                        toast("Could not read map area — try moving the map slightly")
+                        toast("Could not read map area — move map slightly")
                         return@setItems
                     }
                     startOfflineDownload(bounds, zoom.coerceIn(8.0, 14.0), 14.0)
@@ -924,92 +741,282 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun startOfflineDownload(
-        bounds: org.maplibre.android.geometry.LatLngBounds,
-        minZoom: Double,
-        maxZoom: Double
-    ) {
+    private fun startOfflineDownload(bounds: LatLngBounds, minZoom: Double, maxZoom: Double) {
         val pixelRatio = resources.displayMetrics.density.coerceAtLeast(1f)
         setStatus("Preparing offline map download...")
         try {
             val offlineMgr = OfflineManager.getInstance(applicationContext)
             offlineMgr.setOfflineMapboxTileCountLimit(100_000L)
-            val region = OfflineTilePyramidRegionDefinition(
-                styleUrl,
-                bounds,
-                minZoom,
-                maxZoom,
-                pixelRatio
-            )
-            offlineMgr.createOfflineRegion(
-                region,
-                ByteArray(0),
-                object : OfflineManager.CreateOfflineRegionCallback {
-                    override fun onCreate(offlineRegion: OfflineRegion) {
-                        activeDownload = offlineRegion
-                        offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
-                            var done = false
-                            override fun onStatusChanged(status: OfflineRegionStatus) {
-                                val req = status.requiredResourceCount
-                                if (status.isComplete && !done) {
-                                    done = true
-                                    activeDownload = null
-                                    setStatus("Map saved for offline use")
-                                    ui.post { toast("Map saved for offline") }
-                                } else if (req > 0 && !done) {
-                                    val pct = (100.0 * status.completedResourceCount / req).toInt().coerceIn(0, 100)
-                                    setStatus("Downloading map: $pct% (tap Save Map to cancel)")
-                                }
-                            }
-
-                            override fun onError(error: OfflineRegionError) {
+            val region = OfflineTilePyramidRegionDefinition(styleUrl, bounds, minZoom, maxZoom, pixelRatio)
+            offlineMgr.createOfflineRegion(region, ByteArray(0), object : OfflineManager.CreateOfflineRegionCallback {
+                override fun onCreate(offlineRegion: OfflineRegion) {
+                    activeDownload = offlineRegion
+                    offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
+                        var done = false
+                        override fun onStatusChanged(status: OfflineRegionStatus) {
+                            val req = status.requiredResourceCount
+                            if (status.isComplete && !done) {
+                                done = true
                                 activeDownload = null
-                                setStatus("Download error: ${error.message}")
-                                ui.post { toast("Download problem: ${error.message}") }
+                                setStatus(null)
+                                ui.post { toast("Map saved for offline use") }
+                            } else if (req > 0 && !done) {
+                                val pct = (100.0 * status.completedResourceCount / req).toInt().coerceIn(0, 100)
+                                setStatus("Downloading $pct% (tap Save Map to cancel)")
                             }
-
-                            override fun mapboxTileCountLimitExceeded(limit: Long) {
-                                activeDownload = null
-                                setStatus("Area too big — try 500 sq km or zoom in")
-                                ui.post { toast("Area too big (limit: $limit tiles)") }
-                            }
-                        })
-                        try {
-                            offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
-                        } catch (e: Exception) {
-                            activeDownload = null
-                            setStatus("Download failed: ${e.message}")
                         }
-                    }
-
-                    override fun onError(error: String) {
-                        setStatus("Download failed: $error")
-                        ui.post { toast(error) }
+                        override fun onError(error: OfflineRegionError) {
+                            activeDownload = null; setStatus(null)
+                            ui.post { toast("Download error: ${error.message}") }
+                        }
+                        override fun mapboxTileCountLimitExceeded(limit: Long) {
+                            activeDownload = null; setStatus(null)
+                            ui.post { toast("Area too big (limit: $limit tiles)") }
+                        }
+                    })
+                    try {
+                        offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
+                    } catch (e: Exception) {
+                        activeDownload = null; setStatus(null)
+                        toast("Download failed: ${e.message}")
                     }
                 }
-            )
+                override fun onError(error: String) {
+                    setStatus(null); ui.post { toast(error) }
+                }
+            })
         } catch (e: Exception) {
-            activeDownload = null
-            setStatus("Offline map unavailable: ${e.message}")
+            activeDownload = null; setStatus(null)
             toast("Save map error: ${e.message}")
         }
+    }
+
+    private fun requestRequiredPermissions() {
+        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        val missing = perms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+    }
+
+    private fun hasFineLocation() =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun isLocationEnabled(): Boolean {
+        val lm = getSystemService(LocationManager::class.java)
+        return lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+    }
+
+    private fun showMe(style: Style) {
+        val m = map ?: return
+        if (!hasFineLocation() || isViewerMode()) return
+        try {
+            m.locationComponent.activateLocationComponent(LocationComponentActivationOptions.builder(this, style).build())
+            m.locationComponent.isLocationComponentEnabled = true
+            m.locationComponent.cameraMode = CameraMode.TRACKING
+        } catch (_: SecurityException) {}
+    }
+
+    override fun onRequestPermissionsResult(c: Int, p: Array<out String>, r: IntArray) {
+        map?.style?.let { showMe(it) }
+    }
+
+    private fun startRide() {
+        if (!hasFineLocation()) { toast("Allow precise location in settings"); requestRequiredPermissions(); return }
+        if (!isLocationEnabled()) {
+            AlertDialog.Builder(this).setTitle("Turn on Location")
+                .setMessage("Enable Location services to track your ride.")
+                .setPositiveButton("Open Settings") { _, _ -> startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                .setNegativeButton("Cancel", null).show()
+            return
+        }
+        startForegroundService(Intent(this, RideService::class.java).apply { action = RideService.ACTION_START })
+        toast("Ride started")
+    }
+
+    private fun stopRide() {
+        startService(Intent(this, RideService::class.java).apply { action = RideService.ACTION_STOP })
+        toast("Ride saved to history")
+    }
+
+    private fun toast(s: String) {
+        ui.post {
+            toastView.text = s
+            toastView.visibility = View.VISIBLE
+            ui.postDelayed({ toastView.visibility = View.GONE }, 2200)
+        }
+    }
+
+    private fun setStatus(msg: String?) {
+        ui.post {
+            if (msg.isNullOrEmpty()) statusBar.visibility = View.GONE
+            else { statusBar.text = msg; statusBar.visibility = View.VISIBLE }
+        }
+    }
+
+    private fun ask(title: String, done: (Double) -> Unit) {
+        val e = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }
+        AlertDialog.Builder(this).setTitle(title).setView(e)
+            .setPositiveButton("OK") { _, _ ->
+                val v = e.text.toString().toDoubleOrNull()
+                if (v == null || v <= 0.0) toast("Enter a valid positive number") else done(v)
+            }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    private fun setOdometer(readingKm: Double) {
+        val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
+        val edit = prefs.edit()
+        RideService.writeDouble(edit, "base", readingKm - totalKm)
+        edit.apply()
+        toast("Odometer updated")
+    }
+
+    private fun fuel(litres: Double) {
+        val base = RideService.readDouble(prefs, "base", 0.0)
+        val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
+        val lastFill = RideService.readDouble(prefs, "lastFill", -1.0)
+        val edit = prefs.edit()
+        RideService.writeDouble(edit, "lastFill", totalKm)
+        val mileage = if (lastFill >= 0.0 && totalKm > lastFill) (totalKm - lastFill) / litres else null
+        if (mileage != null) RideService.writeDouble(edit, "mileage", mileage)
+        edit.apply()
+        RideStore.addFuel(prefs, base + totalKm, litres, mileage)
+        LiveSync.enqueueEvent(prefs, "fuel", org.json.JSONObject().apply {
+            put("ts", System.currentTimeMillis()); put("odo", base + totalKm)
+            put("litres", litres); put("lat", RideService.lastLat); put("lng", RideService.lastLng)
+        })
+        toast(if (mileage != null) "Logged %.1f L (%.1f km/l)".format(litres, mileage) else "Logged %.1f L".format(litres))
+    }
+
+    private fun toggleMode() {
+        val next = if (isViewerMode()) "rider" else "viewer"
+        prefs.edit().putString(LiveSync.KEY_MODE, next).apply()
+        lastViewerPollMs = 0L
+        toast(if (next == "viewer") "Viewer Mode enabled" else "Rider Mode enabled")
+    }
+
+    private fun saveHomeSpot() {
+        if (!RideService.hasFix) { toast("Start a ride briefly so GPS gets your Home location"); return }
+        val edit = prefs.edit()
+        RideService.writeDouble(edit, LiveSync.KEY_HOME_LAT, RideService.lastLat)
+        RideService.writeDouble(edit, LiveSync.KEY_HOME_LNG, RideService.lastLng)
+        edit.apply()
+        toast("Home spot saved")
+    }
+
+    private fun sendReachedSafely() {
+        LiveSync.enqueueEvent(prefs, "reached", org.json.JSONObject().apply {
+            put("ts", System.currentTimeMillis()); put("lat", RideService.lastLat); put("lng", RideService.lastLng); put("auto", false)
+        })
+        toast("Reached safely alert sent")
+    }
+
+    private fun sendSos() {
+        val lat = RideService.lastLat; val lng = RideService.lastLng
+        val mapsLink = if (RideService.hasFix) "https://maps.google.com/?q=$lat,$lng" else "Location unavailable"
+        LiveSync.enqueueEvent(prefs, "sos", org.json.JSONObject().apply {
+            put("ts", System.currentTimeMillis()); put("lat", lat); put("lng", lng)
+            put("batteryPct", LiveSync.getBatteryPct(this@MainActivity))
+        })
+        val msg = "SOS from RideMate! I need help. My location: $mapsLink"
+        val phone = (prefs.getString(LiveSync.KEY_MOM_PHONE, "") ?: "").replace(Regex("[^0-9+]"), "")
+        if (phone.isNotEmpty()) {
+            try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://wa.me/$phone?text=${android.net.Uri.encode(msg)}"))); return } catch (_: Exception) {}
+        }
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, msg) }, "Send SOS"))
+    }
+
+    private fun pollViewerState() {
+        LiveSync.fetchRideState(prefs) { data, err ->
+            ui.post {
+                lastViewerData = data; viewerErr = err
+                if (data != null) {
+                    val lat = data.optDouble("lat", 0.0); val lng = data.optDouble("lng", 0.0)
+                    if (lat != 0.0 || lng != 0.0) map?.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lng)).zoom(15.0).build()
+                }
+                renderViewer()
+            }
+        }
+    }
+
+    private fun formatAgo(ts: Long): String {
+        if (ts <= 0L) return "—"
+        val min = ((System.currentTimeMillis() - ts) / 60_000L).coerceAtLeast(0L)
+        return if (min < 1) "just now" else if (min < 60) "${min}m ago" else "${min / 60}h ${min % 60}m ago"
+    }
+
+    private fun showHistory() {
+        val view = ScrollView(this).apply {
+            addView(TextView(this@MainActivity).apply { text = RideStore.formatRideHistory(prefs); textSize = 14f; setPadding(dp(20), dp(14), dp(20), dp(14)) })
+        }
+        AlertDialog.Builder(this).setTitle("Ride history").setView(view)
+            .setPositiveButton("OK", null).setNeutralButton("Export CSV") { _, _ -> exportCsv() }.show()
+    }
+
+    private fun manageMaps() {
+        try {
+            OfflineManager.getInstance(applicationContext).listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
+                override fun onList(offlineRegions: Array<OfflineRegion>?) {
+                    val list = offlineRegions ?: emptyArray()
+                    if (list.isEmpty()) { ui.post { toast("No saved offline maps yet") }; return }
+                    val labels = Array(list.size) { i ->
+                        val b = (list[i].definition as? OfflineTilePyramidRegionDefinition)?.bounds
+                        if (b != null) "Map #${i + 1} (%.2f,%.2f – %.2f,%.2f)".format(b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast) else "Map #${i + 1}"
+                    }
+                    ui.post {
+                        AlertDialog.Builder(this@MainActivity).setTitle("Offline maps (tap to delete)").setItems(labels) { _, idx ->
+                            list[idx].delete(object : OfflineRegion.OfflineRegionDeleteCallback {
+                                override fun onDelete() { ui.post { toast("Deleted ${labels[idx]}") } }
+                                override fun onError(error: String) { ui.post { toast("Delete failed: $error") } }
+                            })
+                        }.setNegativeButton("Close", null).show()
+                    }
+                }
+                override fun onError(error: String) { ui.post { toast("Could not list maps: $error") } }
+            })
+        } catch (e: Exception) { toast("Offline maps unavailable: ${e.message}") }
+    }
+
+    private fun setServiceReminder() {
+        val odo = RideService.readDouble(prefs, "base", 0.0) + RideService.readDouble(prefs, "totalKm", 0.0)
+        ask("Service interval in km (default 3000)") { intervalKm ->
+            val edit = prefs.edit()
+            RideService.writeDouble(edit, RideStore.KEY_SERVICE_INTERVAL, intervalKm)
+            RideService.writeDouble(edit, RideStore.KEY_SERVICE_TARGET, odo + intervalKm)
+            RideService.writeDouble(edit, RideStore.KEY_SERVICE_ALERTED, -1.0)
+            edit.apply()
+            toast("Service reminder set for %.0f km".format(odo + intervalKm))
+        }
+    }
+
+    private fun promptBatteryOptimization() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm.isIgnoringBatteryOptimizations(packageName)) { toast("Already exempt from battery optimization"); return }
+        try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply { data = android.net.Uri.parse("package:$packageName") }) }
+        catch (_: Exception) { try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (_: Exception) { toast("Open Settings > Battery") } }
+    }
+
+    private fun resetTrip() {
+        val intent = Intent(this, RideService::class.java).apply { action = RideService.ACTION_RESET_TRIP }
+        if (RideService.running) startService(intent)
+        else { RideService.tripM = 0.0; RideService.rideMs = 0L; prefs.edit().putLong("tripM_bits", 0L).putLong("rideMs", 0L).putLong("sinceBreakMs", 0L).apply() }
+        toast("Trip reset")
+    }
+
+    private fun exportCsv() {
+        val csv = RideStore.buildCsv(prefs)
+        val file = try { RideStore.saveCsvToFile(this, csv) } catch (_: Exception) { null }
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"; putExtra(Intent.EXTRA_SUBJECT, "RideMate Export"); putExtra(Intent.EXTRA_TEXT, csv)
+        }, "Export RideMate CSV"))
+        if (file != null) toast("Saved copy: ${file.name}")
     }
 
     override fun onStart() { super.onStart(); mapView.onStart() }
     override fun onResume() { super.onResume(); mapView.onResume(); ui.post(tick) }
     override fun onPause() { ui.removeCallbacks(tick); mapView.onPause(); super.onPause() }
     override fun onStop() { mapView.onStop(); super.onStop() }
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        mapView.onSaveInstanceState(outState)
-    }
-    override fun onLowMemory() {
-        super.onLowMemory()
-        mapView.onLowMemory()
-    }
-    override fun onDestroy() {
-        activeDownload?.setObserver(null)
-        mapView.onDestroy()
-        super.onDestroy()
-    }
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); mapView.onSaveInstanceState(outState) }
+    override fun onLowMemory() { super.onLowMemory(); mapView.onLowMemory() }
+    override fun onDestroy() { activeDownload?.setObserver(null); mapView.onDestroy(); super.onDestroy() }
 }
