@@ -4,10 +4,14 @@ import android.Manifest
 import android.app.*
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.location.LocationManager
 import android.os.*
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.*
 import org.maplibre.android.MapLibre
@@ -21,103 +25,428 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.offline.*
 
 class MainActivity : Activity() {
+    // Gaddi Twilight Gold Palette
+    private val cBg = Color.parseColor("#0D0E11")
+    private val cCard = Color.parseColor("#161920")
+    private val cCardAlt = Color.parseColor("#1F242E")
+    private val cBorder = Color.parseColor("#2B3240")
+    private val cGold = Color.parseColor("#F59E0B")
+    private val cGoldSoft = Color.parseColor("#33F59E0B")
+    private val cGreen = Color.parseColor("#10B981")
+    private val cGreenSoft = Color.parseColor("#2910B981")
+    private val cCyan = Color.parseColor("#38BDF8")
+    private val cDanger = Color.parseColor("#EF4444")
+    private val cDangerSoft = Color.parseColor("#33EF4444")
+    private val cText = Color.parseColor("#F8FAFC")
+    private val cSub = Color.parseColor("#94A3B8")
+    private val cMuted = Color.parseColor("#64748B")
+    private val cTabBar = Color.parseColor("#101318")
+
     private val styleUrl = "https://tiles.openfreemap.org/styles/liberty"
     private lateinit var mapView: MapView
-    private lateinit var info: TextView
-    private lateinit var statusText: TextView
+    private lateinit var modeBadge: TextView
+    private lateinit var statusBanner: TextView
+    private lateinit var viewerStrip: TextView
+
+    // 2x2 Metric Card Views
+    private lateinit var m1Label: TextView
+    private lateinit var m1Value: TextView
+    private lateinit var m1Unit: TextView
+    private lateinit var m2Label: TextView
+    private lateinit var m2Value: TextView
+    private lateinit var m2Unit: TextView
+    private lateinit var m3Label: TextView
+    private lateinit var m3Value: TextView
+    private lateinit var m3Unit: TextView
+    private lateinit var m4Label: TextView
+    private lateinit var m4Value: TextView
+    private lateinit var m4Unit: TextView
+
     private lateinit var startBtn: Button
     private lateinit var stopBtn: Button
+    private lateinit var rideRow: LinearLayout
+
     private var map: MapLibreMap? = null
     private var activeDownload: OfflineRegion? = null
     private var lastViewerPollMs = 0L
-    private var viewerText = "Viewer mode — set Firebase URL & Ride Code in More"
+    private var lastViewerData: org.json.JSONObject? = null
+    private var viewerErr: String? = null
     private val ui = Handler(Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences(RideService.PREFS, MODE_PRIVATE) }
 
     private fun isViewerMode() = prefs.getString(LiveSync.KEY_MODE, "rider") == "viewer"
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun rounded(fill: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0) =
+        GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != 0 && strokeDp > 0) setStroke(dp(strokeDp), strokeColor)
+        }
+
     private val tick = object : Runnable {
         override fun run() {
             if (isViewerMode()) {
-                info.text = viewerText
-                startBtn.isEnabled = false
-                stopBtn.isEnabled = false
+                modeBadge.text = "  VIEWER  "
+                modeBadge.setTextColor(cCyan)
+                modeBadge.background = rounded(Color.parseColor("#2938BDF8"), 12, cCyan, 1)
+                rideRow.visibility = View.GONE
+                viewerStrip.visibility = View.VISIBLE
+
                 val now = System.currentTimeMillis()
                 if (now - lastViewerPollMs >= 5_000L) {
                     lastViewerPollMs = now
                     pollViewerState()
                 }
+                renderViewerCards()
                 ui.postDelayed(this, 1000)
                 return
             }
+
+            rideRow.visibility = View.VISIBLE
+            viewerStrip.visibility = View.GONE
+
             val base = RideService.readDouble(prefs, "base", 0.0)
             val totalKm = RideService.readDouble(prefs, "totalKm", 0.0)
             val mileage = RideService.readDouble(prefs, "mileage", 0.0)
             val odo = base + totalKm
-            val stateLabel = when {
-                !RideService.running -> "Idle"
-                RideService.gpsActive -> "GPS"
-                else -> "Waiting GPS"
+
+            when {
+                !RideService.running -> {
+                    modeBadge.text = "  READY  "
+                    modeBadge.setTextColor(cGold)
+                    modeBadge.background = rounded(cGoldSoft, 12, cGold, 1)
+                }
+                RideService.gpsActive -> {
+                    modeBadge.text = "  ● LIVE GPS  "
+                    modeBadge.setTextColor(cGreen)
+                    modeBadge.background = rounded(cGreenSoft, 12, cGreen, 1)
+                }
+                else -> {
+                    modeBadge.text = "  WAITING GPS  "
+                    modeBadge.setTextColor(cGold)
+                    modeBadge.background = rounded(cGoldSoft, 12, cGold, 1)
+                }
             }
-            info.text = "Speed %.0f km/h   Trip %.2f km   Ride %d min   [%s]\nOdo %.1f km   Mileage %.1f km/l".format(
-                RideService.speed, RideService.tripM / 1000.0, RideService.rideMs / 60_000L,
-                stateLabel, odo, mileage
-            )
+
+            m1Label.text = "SPEED"
+            m1Value.text = "%.0f".format(RideService.speed)
+            m1Value.setTextColor(cText)
+            m1Unit.text = "km/h"
+
+            m2Label.text = "TRIP · ${RideService.rideMs / 60_000L}m"
+            m2Value.text = "%.2f".format(RideService.tripM / 1000.0)
+            m2Value.setTextColor(cGreen)
+            m2Unit.text = "km"
+
+            m3Label.text = "ODOMETER"
+            m3Value.text = "%.1f".format(odo)
+            m3Value.setTextColor(cGold)
+            m3Unit.text = "km"
+
+            m4Label.text = "MILEAGE"
+            m4Value.text = if (mileage > 0.0) "%.1f".format(mileage) else "—"
+            m4Value.setTextColor(cCyan)
+            m4Unit.text = "km/l"
+
             startBtn.isEnabled = !RideService.running
+            startBtn.alpha = if (RideService.running) 0.45f else 1f
             stopBtn.isEnabled = RideService.running
+            stopBtn.alpha = if (RideService.running) 1f else 0.45f
+
             ui.postDelayed(this, 1000)
         }
     }
 
+    private fun renderViewerCards() {
+        val data = lastViewerData
+        if (data == null) {
+            m1Label.text = "STATUS"; m1Value.text = "—"; m1Unit.text = ""
+            m2Label.text = "TRIP"; m2Value.text = "—"; m2Unit.text = "km"
+            m3Label.text = "BATTERY"; m3Value.text = "—"; m3Unit.text = "%"
+            m4Label.text = "LAST SEEN"; m4Value.text = "—"; m4Unit.text = ""
+            viewerStrip.text = viewerErr ?: "Waiting for live ride data..."
+            viewerStrip.setTextColor(cSub)
+            return
+        }
+        val speed = data.optDouble("speed", 0.0)
+        val tripKm = data.optDouble("tripKm", 0.0)
+        val status = data.optString("status", "unknown").uppercase()
+        val bat = data.optInt("batteryPct", -1)
+        val updatedAt = data.optLong("updatedAt", 0L)
+        val agoSec = if (updatedAt > 0L) ((System.currentTimeMillis() - updatedAt) / 1000L).coerceAtLeast(0L) else -1L
+
+        m1Label.text = status
+        m1Value.text = "%.0f".format(speed)
+        m1Value.setTextColor(cText)
+        m1Unit.text = "km/h"
+
+        m2Label.text = "TRIP"
+        m2Value.text = "%.2f".format(tripKm)
+        m2Value.setTextColor(cGreen)
+        m2Unit.text = "km"
+
+        m3Label.text = "BATTERY"
+        m3Value.text = if (bat >= 0) "$bat" else "—"
+        m3Value.setTextColor(if (bat in 0..20) cDanger else cGold)
+        m3Unit.text = "%"
+
+        m4Label.text = "LAST SEEN"
+        m4Value.text = if (agoSec >= 0) {
+            if (agoSec < 60) "${agoSec}s" else "${agoSec / 60}m"
+        } else "—"
+        m4Value.setTextColor(cCyan)
+        m4Unit.text = "ago"
+
+        val fuelObj = data.optJSONObject("lastFuelStop")
+        val fuelStr = if (fuelObj != null) "Fuel: ${formatAgo(fuelObj.optLong("ts"))} (%.1fL)".format(fuelObj.optDouble("litres")) else "Fuel: —"
+        val restObj = data.optJSONObject("lastRestStop")
+        val restStr = if (restObj != null) "Rest: ${formatAgo(restObj.optLong("ts"))}" else "Rest: —"
+
+        val alertLine = when {
+            data.has("sosAlert") -> "\n⚠ SOS Alert: ${formatAgo(data.getJSONObject("sosAlert").optLong("ts"))}"
+            data.has("reachedSafely") -> "\n✓ Reached safely: ${formatAgo(data.getJSONObject("reachedSafely").optLong("ts"))}"
+            else -> ""
+        }
+        viewerStrip.text = "$fuelStr   ·   $restStr$alertLine"
+        viewerStrip.setTextColor(if (data.has("sosAlert")) cDanger else cSub)
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        window.statusBarColor = cBg
+        window.navigationBarColor = cTabBar
         MapLibre.getInstance(this)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(cBg)
             fitsSystemWindows = true
         }
-        info = TextView(this).apply {
-            textSize = 17f
-            setPadding(24, 24, 24, 12)
+
+        // 1. Header Bar
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(10))
         }
-        statusText = TextView(this).apply {
-            textSize = 13f
-            setPadding(24, 0, 24, 12)
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleText = TextView(this).apply {
+            text = "RideMate"
+            textSize = 22f
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            setTextColor(cText)
+        }
+        modeBadge = TextView(this).apply {
+            text = "  READY  "
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cGold)
+            background = rounded(cGoldSoft, 12, cGold, 1)
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+        }
+        titleRow.addView(titleText)
+        titleRow.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
+        titleRow.addView(modeBadge)
+        titleCol.addView(titleRow)
+        header.addView(titleCol, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val sosBtn = Button(this).apply {
+            text = "SOS"
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = rounded(cDanger, 18)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            setOnClickListener { sendSos() }
+        }
+        val moreBtn = Button(this).apply {
+            text = "⋯"
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(cText)
+            background = rounded(cCardAlt, 18, cBorder, 1)
+            minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setOnClickListener { showMoreMenu() }
+        }
+        header.addView(sosBtn)
+        header.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        header.addView(moreBtn)
+        root.addView(header)
+
+        // 2. Status Banner (only shown during offline download)
+        statusBanner = TextView(this).apply {
+            textSize = 12f
+            setTextColor(cGold)
+            background = rounded(cCardAlt, 12, cGold, 1)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
             visibility = View.GONE
         }
-        mapView = MapView(this)
-        root.addView(info)
-        root.addView(statusText)
-        root.addView(mapView, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val r1 = LinearLayout(this)
-        startBtn = Button(this).apply { text = "Start"; setOnClickListener { startRide() } }
-        stopBtn = Button(this).apply { text = "Stop"; setOnClickListener { stopRide() } }
-        r1.addView(startBtn, LinearLayout.LayoutParams(0, -2, 1f))
-        r1.addView(stopBtn, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(r1)
-
-        fun row(vararg items: Pair<String, () -> Unit>) {
-            val r = LinearLayout(this)
-            for ((name, action) in items) {
-                r.addView(Button(this).apply {
-                    text = name
-                    setOnClickListener { action() }
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-            }
-            root.addView(r)
+        val bannerWrap = LinearLayout(this).apply {
+            setPadding(dp(16), 0, dp(16), dp(8))
+            addView(statusBanner, LinearLayout.LayoutParams(-1, -2))
         }
-        row(
-            "Save map" to { saveMap() },
-            "Petrol" to { ask("Litres filled (full tank)") { fuel(it) } },
-            "Set odo" to { ask("Scooter odometer now (km)") { setOdometer(it) } }
-        )
-        row(
-            "Maps" to { manageMaps() },
-            "History" to { showHistory() },
-            "SOS" to { sendSos() },
-            "More" to { showMoreMenu() }
-        )
+        root.addView(bannerWrap)
+
+        // 3. Map Card (rounded border frame)
+        val mapCard = FrameLayout(this).apply {
+            background = rounded(cCard, 18, cBorder, 1)
+            clipToOutline = true
+            setPadding(dp(1), dp(1), dp(1), dp(1))
+        }
+        mapView = MapView(this)
+        mapCard.addView(mapView, FrameLayout.LayoutParams(-1, -1))
+        val mapWrap = LinearLayout(this).apply {
+            setPadding(dp(16), 0, dp(16), dp(10))
+            addView(mapCard, LinearLayout.LayoutParams(-1, -1))
+        }
+        root.addView(mapWrap, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // 4. Viewer Mode Info Strip (Fuel / Rest / Alerts)
+        viewerStrip = TextView(this).apply {
+            textSize = 12f
+            setTextColor(cSub)
+            gravity = Gravity.CENTER
+            background = rounded(cCard, 12, cBorder, 1)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            visibility = View.GONE
+        }
+        val stripWrap = LinearLayout(this).apply {
+            setPadding(dp(16), 0, dp(16), dp(8))
+            addView(viewerStrip, LinearLayout.LayoutParams(-1, -2))
+        }
+        root.addView(stripWrap)
+
+        // 5. 2x2 Telemetry Metric Cards (Gaddi style)
+        fun makeCard(): Triple<LinearLayout, TextView, Pair<TextView, TextView>> {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(cCard, 16, cBorder, 1)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+            }
+            val label = TextView(this).apply {
+                textSize = 10f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(cMuted)
+                letterSpacing = 0.08f
+            }
+            val valRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.BOTTOM
+            }
+            val value = TextView(this).apply {
+                text = "0"
+                textSize = 24f
+                typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+                setTextColor(cText)
+            }
+            val unit = TextView(this).apply {
+                textSize = 11f
+                setTextColor(cSub)
+                setPadding(dp(5), 0, 0, dp(3))
+            }
+            valRow.addView(value)
+            valRow.addView(unit)
+            card.addView(label)
+            card.addView(valRow)
+            return Triple(card, label, Pair(value, unit))
+        }
+
+        val (c1, l1, vu1) = makeCard(); m1Label = l1; m1Value = vu1.first; m1Unit = vu1.second
+        val (c2, l2, vu2) = makeCard(); m2Label = l2; m2Value = vu2.first; m2Unit = vu2.second
+        val (c3, l3, vu3) = makeCard(); m3Label = l3; m3Value = vu3.first; m3Unit = vu3.second
+        val (c4, l4, vu4) = makeCard(); m4Label = l4; m4Value = vu4.first; m4Unit = vu4.second
+
+        val gRow1 = LinearLayout(this).apply {
+            setPadding(dp(16), 0, dp(16), dp(8))
+            addView(c1, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            addView(c2, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val gRow2 = LinearLayout(this).apply {
+            setPadding(dp(16), 0, dp(16), dp(10))
+            addView(c3, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+            addView(c4, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        root.addView(gRow1)
+        root.addView(gRow2)
+
+        // 6. Primary Start / Stop Action Row
+        rideRow = LinearLayout(this).apply {
+            setPadding(dp(16), 0, dp(16), dp(10))
+        }
+        startBtn = Button(this).apply {
+            text = "▶  Start Ride"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            setTextColor(Color.parseColor("#0D0E11"))
+            background = rounded(cGold, 14)
+            setPadding(0, dp(11), 0, dp(11))
+            setOnClickListener { startRide() }
+        }
+        stopBtn = Button(this).apply {
+            text = "■  Stop"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            isAllCaps = false
+            setTextColor(cText)
+            background = rounded(cCardAlt, 14, cBorder, 1)
+            setPadding(0, dp(11), 0, dp(11))
+            setOnClickListener { stopRide() }
+        }
+        rideRow.addView(startBtn, LinearLayout.LayoutParams(0, -2, 1.4f))
+        rideRow.addView(View(this), LinearLayout.LayoutParams(dp(8), 1))
+        rideRow.addView(stopBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(rideRow)
+
+        // 7. Bottom Dock Bar (Gaddi style tab bar)
+        val divider = View(this).apply { setBackgroundColor(cBorder) }
+        root.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
+
+        val dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(cTabBar)
+            setPadding(dp(6), dp(6), dp(6), dp(8))
+        }
+        fun dockItem(icon: String, label: String, action: () -> Unit) {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                setOnClickListener { action() }
+            }
+            val ic = TextView(this).apply {
+                text = icon
+                textSize = 16f
+                gravity = Gravity.CENTER
+            }
+            val tx = TextView(this).apply {
+                text = label
+                textSize = 10f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(cSub)
+                gravity = Gravity.CENTER
+            }
+            col.addView(ic)
+            col.addView(tx)
+            dock.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        dockItem("↓", "Save Map") { saveMap() }
+        dockItem("◫", "Maps") { manageMaps() }
+        dockItem("⛽", "Petrol") { ask("Litres filled (full tank)") { fuel(it) } }
+        dockItem("◎", "Set Odo") { ask("Scooter odometer now (km)") { setOdometer(it) } }
+        dockItem("☰", "History") { showHistory() }
+        root.addView(dock)
 
         setContentView(root)
         mapView.onCreate(b)
@@ -150,7 +479,7 @@ class MainActivity : Activity() {
 
     private fun showMe(style: Style) {
         val m = map ?: return
-        if (!hasFineLocation()) return
+        if (!hasFineLocation() || isViewerMode()) return
         try {
             m.locationComponent.activateLocationComponent(
                 LocationComponentActivationOptions.builder(this, style).build()
@@ -200,10 +529,10 @@ class MainActivity : Activity() {
     private fun setStatus(msg: String?) {
         ui.post {
             if (msg.isNullOrEmpty()) {
-                statusText.visibility = View.GONE
+                statusBanner.visibility = View.GONE
             } else {
-                statusText.text = msg
-                statusText.visibility = View.VISIBLE
+                statusBanner.text = msg
+                statusBanner.visibility = View.VISIBLE
             }
         }
     }
@@ -304,10 +633,10 @@ class MainActivity : Activity() {
     private fun showFamilySetup() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(36, 16, 36, 8)
+            setPadding(dp(20), dp(10), dp(20), dp(4))
         }
         val urlInput = EditText(this).apply {
-            hint = "Firebase RTDB URL (https://xxx.firebaseio.com)"
+            hint = "Firebase RTDB URL"
             setText(prefs.getString(LiveSync.KEY_DB_URL, LiveSync.DEFAULT_DB_URL))
         }
         val codeInput = EditText(this).apply {
@@ -315,7 +644,7 @@ class MainActivity : Activity() {
             setText(prefs.getString(LiveSync.KEY_RIDE_CODE, ""))
         }
         val phoneInput = EditText(this).apply {
-            hint = "Mom's phone for WhatsApp SOS (optional)"
+            hint = "Mom's phone for WhatsApp SOS (+91...)"
             inputType = InputType.TYPE_CLASS_PHONE
             setText(prefs.getString(LiveSync.KEY_MOM_PHONE, ""))
         }
@@ -351,12 +680,10 @@ class MainActivity : Activity() {
     }
 
     private fun sendReachedSafely() {
-        val lat = RideService.lastLat
-        val lng = RideService.lastLng
         LiveSync.enqueueEvent(prefs, "reached", org.json.JSONObject().apply {
             put("ts", System.currentTimeMillis())
-            put("lat", lat)
-            put("lng", lng)
+            put("lat", RideService.lastLat)
+            put("lng", RideService.lastLng)
             put("auto", false)
         })
         toast("Reached safely alert sent")
@@ -392,36 +719,16 @@ class MainActivity : Activity() {
     private fun pollViewerState() {
         LiveSync.fetchRideState(prefs) { data, err ->
             ui.post {
-                if (data == null) {
-                    viewerText = "Viewer: ${err ?: "No data"}"
-                    return@post
+                lastViewerData = data
+                viewerErr = err
+                if (data != null) {
+                    val lat = data.optDouble("lat", 0.0)
+                    val lng = data.optDouble("lng", 0.0)
+                    if (lat != 0.0 || lng != 0.0) {
+                        map?.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lng)).zoom(15.0).build()
+                    }
                 }
-                val lat = data.optDouble("lat", 0.0)
-                val lng = data.optDouble("lng", 0.0)
-                val speed = data.optDouble("speed", 0.0)
-                val tripKm = data.optDouble("tripKm", 0.0)
-                val status = data.optString("status", "unknown")
-                val bat = data.optInt("batteryPct", -1)
-                val updatedAt = data.optLong("updatedAt", 0L)
-                val agoSec = if (updatedAt > 0L) ((System.currentTimeMillis() - updatedAt) / 1000L).coerceAtLeast(0L) else -1L
-                val agoStr = if (agoSec >= 0) "${agoSec}s ago" else "—"
-
-                val fuelObj = data.optJSONObject("lastFuelStop")
-                val fuelStr = if (fuelObj != null) "Fuel: ${formatAgo(fuelObj.optLong("ts"))} (%.1fL)".format(fuelObj.optDouble("litres")) else "Fuel: —"
-                val restObj = data.optJSONObject("lastRestStop")
-                val restStr = if (restObj != null) "Rest: ${formatAgo(restObj.optLong("ts"))}" else "Rest: —"
-                val batStr = if (bat >= 0) "$bat%" else "—"
-
-                val alertLine = when {
-                    data.has("sosAlert") -> "\n⚠ SOS: ${formatAgo(data.getJSONObject("sosAlert").optLong("ts"))}"
-                    data.has("reachedSafely") -> "\n✓ Reached safely: ${formatAgo(data.getJSONObject("reachedSafely").optLong("ts"))}"
-                    else -> ""
-                }
-
-                viewerText = "[Viewer · $status] %.0f km/h · %.2f km · Bat $batStr · $agoStr\n$fuelStr   $restStr$alertLine".format(speed, tripKm)
-                if (lat != 0.0 || lng != 0.0) {
-                    map?.cameraPosition = CameraPosition.Builder().target(LatLng(lat, lng)).zoom(15.0).build()
-                }
+                renderViewerCards()
             }
         }
     }
@@ -442,7 +749,7 @@ class MainActivity : Activity() {
             addView(TextView(this@MainActivity).apply {
                 text = msg
                 textSize = 14f
-                setPadding(36, 24, 36, 24)
+                setPadding(dp(20), dp(14), dp(20), dp(14))
             })
         }
         AlertDialog.Builder(this)
@@ -591,7 +898,7 @@ class MainActivity : Activity() {
                                 ui.post { toast("Map saved for offline") }
                             } else if (req > 0 && !done) {
                                 val pct = (100.0 * status.completedResourceCount / req).toInt().coerceIn(0, 100)
-                                setStatus("Downloading map: $pct% (tap Save map to cancel)")
+                                setStatus("Downloading map: $pct% (tap Save Map to cancel)")
                             }
                         }
 
