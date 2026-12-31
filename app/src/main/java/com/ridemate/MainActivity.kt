@@ -466,7 +466,7 @@ class MainActivity : Activity() {
                     val b = def?.bounds
                     if (b != null) {
                         "Map #${i + 1} (%.2f,%.2f – %.2f,%.2f)".format(
-                            b.latSouth, b.lonWest, b.latNorth, b.lonEast
+                            b.latitudeSouth, b.longitudeWest, b.latitudeNorth, b.longitudeEast
                         )
                     } else "Map #${i + 1}"
                 }
